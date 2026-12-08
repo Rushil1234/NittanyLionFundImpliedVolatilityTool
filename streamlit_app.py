@@ -1,537 +1,825 @@
-import yfinance as yf
-import pandas as pd
-import numpy as np
-import streamlit as st
-import matplotlib.pyplot as plt
-from datetime import datetime, date, timedelta
-from scipy.stats import norm
-import requests
-
-
-### FOR THE FAILSAFE IF TICKER NOT FOUND
-@st.cache_data
-def get_sp500_tickers():
-    table = pd.read_html("https://en.wikipedia.org/wiki/List_of_S%26P_500_companies")
-    return table[0]['Symbol'].tolist()
-
-# -------------------------
-# Define Colors
-# -------------------------
-# For CSS use rgb(...) strings
-CSS_PRIMARY_COLOR = "rgb(0, 51, 102)"        # Dark Blue
-CSS_BACKGROUND_COLOR = "rgb(189, 215, 238)"    # Light Blue
-CSS_ACCENT_COLOR = "rgb(5, 91, 73)"            # Green
-CSS_TEXT_COLOR = "rgb(112, 121, 125)"          # Gray
-
-# For Matplotlib, use hex strings
-PY_PRIMARY_COLOR = "#003366"        # Dark Blue
-PY_BACKGROUND_COLOR = "#BDD7EE"     # Light Blue
-PY_ACCENT_COLOR = "#055B49"         # Green
-PY_TEXT_COLOR = "#70797D"           # Gray
-
-# -------------------------
-# Configuration & CSS
-# -------------------------
-st.set_page_config(
-    page_title="Implied Volatility & Portfolio Analysis",
-    page_icon="https://raw.githubusercontent.com/nwt5144/nittanylionfundimpliedvolatilitytool/main/NLFLOGO.png",
-    layout="wide",
-    initial_sidebar_state="expanded",
-)
-
-# URL of the logo image in your GitHub repo
-background_image_url = "https://raw.githubusercontent.com/nwt5144/nittanylionfundimpliedvolatilitytool/main/NLFLOGO.png"
-
-# Custom CSS for a modern look
-custom_css = f"""
-<style>
-  /* Global Styles */
-  body {{
-    background: linear-gradient(135deg, {CSS_BACKGROUND_COLOR}, white);
-    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-    scroll-behavior: smooth;
-  }}
-  /* Header section without the overlay */
-.header-container {{
-    position: relative;
-    width: 100%;
-    height: auto; /* Let it expand with content if needed */
-    aspect-ratio: 3 / 1; /* Optional: maintains aspect ratio */
-    background: url('{background_image_url}') center center no-repeat;
-    background-size: contain;
-    margin: 20px auto; /* Center horizontally and give some top spacing */
-}}
-  .header-title {{
-      position: absolute;
-      top: 50%;
-      left: 50%;
-      transform: translate(-50%, -50%);
-      color: white;
-      font-size: 48px;
-      font-weight: 700;
-      z-index: 2;
-      animation: fadeIn 2s ease-in-out;
-  }}
-  @keyframes fadeIn {{
-      from {{ opacity: 0; transform: translate(-50%, -60%); }}
-      to {{ opacity: 1; transform: translate(-50%, -50%); }}
-  }}
-  /* Top bar header with ticker/company info */
-  .top-bar {{
-      background-color: #0D1117;
-      color: white;
-      padding: 20px;
-      border-radius: 4px;
-      margin-top: -40px;
-      margin-bottom: 10px;
-      width: 90%;
-      margin-left: auto;
-      margin-right: auto;
-  }}
-  .top-bar-content {{
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-  }}
-  .ticker-title {{
-      font-size: 24px;
-      font-weight: 700;
-  }}
-  .price-value {{
-      font-size: 24px;
-      font-weight: 600;
-  }}
-  /* Subtitle styling */
-  .subtitle {{
-      color: #495057;
-      font-size: 14px;
-      margin: 0 auto 25px auto;
-      text-align: center;
-      width: 90%;
-  }}
-  /* Card container styling with interactive hover effect */
-  .card {{
-      background-color: white;
-      border-radius: 10px;
-      padding: 20px;
-      margin-bottom: 20px;
-      box-shadow: 0 4px 12px rgba(0,0,0,0.1);
-      transition: transform 0.3s, box-shadow 0.3s;
-  }}
-  .card:hover {{
-      transform: translateY(-5px);
-      box-shadow: 0 8px 16px rgba(0,0,0,0.2);
-  }}
-  /* Section headings */
-  .section-heading {{
-      font-size: 18px;
-      font-weight: 600;
-      margin-bottom: 10px;
-      color: {CSS_PRIMARY_COLOR};
-  }}
-  /* Metric card inside a section */
-  .metric-card {{
-      background-color: #F8F9FA;
-      border: 1px solid #ECECEC;
-      border-radius: 6px;
-      padding: 15px;
-      margin-bottom: 10px;
-  }}
-  .metric-heading {{
-      font-size: 16px;
-      font-weight: 600;
-      margin-bottom: 5px;
-  }}
-  /* Badge styling */
-  .badge-iv {{
-      display: inline-block;
-      background-color: #D1E3FF;
-      color: {CSS_PRIMARY_COLOR};
-      font-size: 12px;
-      font-weight: 500;
-      padding: 2px 6px;
-      border-radius: 4px;
-      margin-left: 8px;
-  }}
-  .badge-range {{
-      display: inline-block;
-      background-color: #DCFCE7;
-      color: #065F46;
-      font-size: 12px;
-      font-weight: 500;
-      padding: 2px 6px;
-      border-radius: 4px;
-      margin-left: 8px;
-  }}
-  /* Simulation summary box */
-  .sim-box {{
-      background-color: #F8F9FA;
-      border: 1px solid #ECECEC;
-      border-radius: 6px;
-      padding: 15px;
-      text-align: center;
-      margin: 10px;
-      flex: 1;
-  }}
-  /* Code block styling for data exports */
-  code, pre {{
-      background-color: #F3F4F6;
-      color: #1F2937;
-      font-size: 14px;
-      border-radius: 6px;
-      padding: 10px;
-      display: block;
-      white-space: pre-wrap;
-      word-break: break-word;
-  }}
-  /* Button styling with smooth hover animation */
-  .stButton > button {{
-      background-color: {CSS_ACCENT_COLOR};
-      color: white;
-      border: none;
-      border-radius: 5px;
-      padding: 10px 20px;
-      font-weight: bold;
-      transition: background-color 0.3s, transform 0.3s;
-  }}
-  .stButton > button:hover {{
-      background-color: {CSS_PRIMARY_COLOR};
-      transform: scale(1.05);
-      cursor: pointer;
-  }}
-  /* Sidebar */
-  [data-testid="stSidebar"] {{
-      background-color: white;
-  }}
-</style>
 """
-st.markdown(custom_css, unsafe_allow_html=True)
+Nittany Lion Fund - Implied Volatility Tool
+===========================================
 
-# -------------------------
-# HEADER & TOP BAR
-# -------------------------
-st.markdown(
+A Streamlit app with two pages:
+
+1. Implied Volatility Calculator (single stock)
+   - Pulls the option chain for a ticker.
+   - Solves Black-Scholes backwards for the implied volatility (IV) of the
+     at-the-money option at four horizons: nearest, ~3 months, ~6 months, ~1 year.
+   - Compares IV with historical (realized) volatility.
+   - Runs a Monte Carlo simulation of the stock price over the next year.
+   - Prints tab-separated blocks that paste straight into the fund's Excel model.
+
+2. Portfolio Implied Volatility
+   - Takes up to 12 tickers and weights.
+   - Combines each stock's IV with the historical correlation matrix to get a
+     portfolio-level volatility and expected dollar move.
+
+How the file is organized (top to bottom):
+
+    1. Constants ............ colors and tuning numbers
+    2. Data access layer .... every network call lives here, and each is cached
+    3. Math helpers ......... Black-Scholes price and the implied-vol solver
+    4. ImpliedVolatilityAnalyzer .......... single-stock logic + display
+    5. PortfolioImpliedVolatilityAnalyzer . portfolio logic + display
+    6. UI ................... CSS, header, the two pages, and main()
+
+Where the data comes from (tried in this order):
+
+    a. Yahoo Finance, through the `yfinance` package. Free, no key.
+    b. EOD Historical Data options API. Only used when an API token is supplied
+       through the `EOD_API_TOKEN` Streamlit secret (or environment variable).
+    c. Historical-volatility estimate. If no option prices can be found at all,
+       the app says so clearly and shows realized volatility in place of IV.
+
+Whenever a source fails, the reason is recorded and shown to the user. Nothing
+is silently swallowed, so a broken data source is easy to diagnose.
+
+Run locally with:  streamlit run streamlit_app.py
+"""
+
+import base64
+import html
+import os
+import re
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import requests
+import streamlit as st
+import yfinance as yf
+from scipy.stats import norm
+
+# =============================================================================
+# 1. CONSTANTS
+# =============================================================================
+
+# --- Brand colors -------------------------------------------------------------
+# CSS wants "rgb(...)" strings.
+CSS_PRIMARY_COLOR = "rgb(0, 51, 102)"        # Dark blue
+CSS_BACKGROUND_COLOR = "rgb(189, 215, 238)"  # Light blue
+CSS_ACCENT_COLOR = "rgb(5, 91, 73)"          # Green
+CSS_TEXT_COLOR = "rgb(112, 121, 125)"        # Gray
+
+# Matplotlib wants hex strings. Same colors as above.
+PY_PRIMARY_COLOR = "#003366"     # Dark blue
+PY_BACKGROUND_COLOR = "#BDD7EE"  # Light blue
+PY_ACCENT_COLOR = "#055B49"      # Green
+PY_TEXT_COLOR = "#70797D"        # Gray
+
+# Line colors for the six Monte Carlo paths, best ending price first.
+MONTE_CARLO_COLORS = ["#003366", "#BDD7EE", "#055B49", "#70797D", "#0070C0", "#BFBFBF"]
+
+# --- Files --------------------------------------------------------------------
+# The logo ships in the repo, so the app does not depend on anyone else's
+# GitHub account staying online.
+LOGO_PATH = Path(__file__).parent / "NLFLOGO.png"
+
+# --- Data fetching ------------------------------------------------------------
+# How long (seconds) a downloaded quote / option chain / price history is reused
+# before asking the data provider again. Yahoo rate-limits shared cloud servers
+# hard, so caching is what keeps the hosted app working. 10 minutes is fresh
+# enough for a volatility estimate.
+CACHE_TTL_SECONDS = 600
+
+# Give up on a slow HTTP request after this many seconds instead of hanging.
+HTTP_TIMEOUT_SECONDS = 15
+
+# Name of the Streamlit secret / environment variable holding the optional
+# EOD Historical Data API token. The token itself must never be in the code.
+EOD_TOKEN_NAME = "EOD_API_TOKEN"
+
+# Labels for the three possible data sources (see the module docstring).
+SOURCE_YAHOO = "yahoo"
+SOURCE_EOD = "eod"
+SOURCE_HISTORICAL = "historical"
+
+# --- Model settings -----------------------------------------------------------
+TRADING_DAYS_PER_YEAR = 252    # Used to annualize daily historical volatility
+CALENDAR_DAYS_PER_YEAR = 365   # Used for option time-to-expiry and Monte Carlo
+FALLBACK_RISK_FREE_RATE = 0.025  # Used only if the T-bill yield cannot be fetched
+
+# Options that expire within a few days have almost no time value left, so
+# their implied volatility is very noisy. The "nearest" horizon therefore skips
+# expirations closer than this many days whenever a later one exists.
+MIN_DAYS_TO_EXPIRY = 5
+
+# Search bounds for the implied-volatility solver: 0.01% to 500% annualized.
+IV_LOWER_BOUND = 1e-4
+IV_UPPER_BOUND = 5.0
+
+# How many of the closest-to-the-money contracts to try before giving up on an
+# expiration (some contracts have no usable price).
+MAX_CONTRACTS_TO_TRY = 8
+
+# Horizons shown in the app: internal key -> days from today.
+TARGET_HORIZONS = {
+    "nearest": 0,
+    "three_months": 90,
+    "six_months": 180,
+    "one_year": 365,
+}
+
+# In historical-estimate mode there are no real expirations, so these
+# stand-in horizons (days from today) are used instead.
+SIMULATED_HORIZON_DAYS = [7, 90, 180, 365]
+
+# A ticker is used inside URLs, so only allow the characters real symbols use:
+# letters, digits, dot, dash, caret (indices such as ^IRX) and equals (futures).
+TICKER_PATTERN = re.compile(r"^[A-Z0-9.\-^=]{1,12}$")
+
+
+# =============================================================================
+# 2. DATA ACCESS LAYER
+# =============================================================================
+# Every network call is in this section. Each function either returns usable
+# data or raises an exception with a readable message. They never return an
+# empty result, because Streamlit only caches successful return values: raising
+# on "no data" means a temporary failure is retried instead of remembered.
+
+
+def get_secret(name):
+    """Read a secret from Streamlit secrets, then from the environment.
+
+    Returns None when the secret is not configured anywhere. `st.secrets`
+    raises if there is no secrets file at all (the normal case on a laptop),
+    so that is treated the same as "not set".
     """
-    <div class="header-container">
-      <div class="header-title"></div>
-    </div>
-    """, unsafe_allow_html=True)
+    try:
+        value = st.secrets[name]
+        if value:
+            return str(value)
+    except Exception:
+        pass  # No secrets file, or the key is missing. Fall through to env.
+    return os.environ.get(name) or None
 
 
-st.markdown(
-    f"""
-      </div>
-    </div>
-    """, unsafe_allow_html=True)
+@st.cache_data(ttl=CACHE_TTL_SECONDS, show_spinner=False)
+def fetch_quote(ticker):
+    """Return {"price": float, "name": str} for a ticker from Yahoo Finance.
 
-# -------------------------
-# BACKEND CLASSES
-# -------------------------
-class ImpliedVolatilityAnalyzer:
-    @staticmethod
-    def fetch_dynamic_risk_free_rate():
+    Tries three places for the price, most complete first:
+      1. `.info`       - one request, also gives the company name.
+      2. `.fast_info`  - lighter endpoint, price only.
+      3. `.history`    - last daily close.
+    Raises ValueError if none of them produce a positive price.
+    """
+    stock = yf.Ticker(ticker)
+    price = None
+    name = ticker  # Fall back to showing the symbol if no name is available.
+
+    # 1) Full quote summary.
+    try:
+        info = stock.info or {}
+        price = info.get("regularMarketPrice") or info.get("previousClose")
+        name = info.get("longName") or info.get("shortName") or ticker
+    except Exception:
+        pass  # Try the lighter endpoints below.
+
+    # 2) Lightweight quote.
+    if not price:
         try:
-            treasury = yf.Ticker("^IRX")  # 13-week T-bill yield
-            data = treasury.history(period="1d")
-            latest_yield = data["Close"].iloc[-1] / 100  # Convert to decimal
-            return latest_yield
-        except:
-            return 0.025  # fallback default
-        
-    def __init__(self, ticker, risk_free_rate=None):
-        self.ticker = ticker.upper()
-        self.risk_free_rate = risk_free_rate if risk_free_rate is not None else self.fetch_dynamic_risk_free_rate()
-        self.stock = yf.Ticker(self.ticker)
-        self.eod_fallback = False
-        self.simulated_fallback = False
-
-        try:
-            self.available_expirations = self.stock.options
-            if not self.available_expirations:
-                raise ValueError("No options via yfinance")
-            
-            # Try to get the current price using yfinance
-            try:
-                self.current_price = self.stock.info['regularMarketPrice']
-            except Exception:
-                self.current_price = self.stock.info.get('previousClose', None)
-            if self.current_price is None:
-                hist = self.stock.history(period="5d")
-                if not hist.empty:
-                    self.current_price = hist["Close"].iloc[-1]
-                else:
-                    raise ValueError(f"Could not determine current price for {self.ticker}")
-
+            price = stock.fast_info["lastPrice"]
         except Exception:
-            try:
-                self._load_eod_options_data()
-                self.eod_fallback = True
-            except Exception:
-                self._fallback_estimate_iv()
- 
-    def _load_eod_options_data(self):
-        base_url = f"https://eodhistoricaldata.com/api/options/{self.ticker}"
-        params = {
-            "api_token": "REMOVED_API_TOKEN",
-            "fmt": "json"
-        }
-        response = requests.get(base_url, params=params)
-        if response.status_code != 200:
-            raise ValueError(f"Failed to fetch EOD options for {self.ticker}: {response.text}")
-        
-        data = response.json()
-        self.eod_expirations = list(data.get("options", {}).keys())
-        self.eod_options_data = data.get("options", {})
-        self.current_price = data.get("underlying_price", 0)
-        
-        self.available_expirations = self.eod_expirations
-        if not self.eod_expirations:
-            raise ValueError(f"No options data available in EOD for {self.ticker}")
+            price = None
 
-    def _fallback_estimate_iv(self):
+    # 3) Last daily close.
+    if not price:
         try:
-            # Fallback: Use EOD data to estimate historical volatility
-            hist_url = f"https://eodhistoricaldata.com/api/eod/{self.ticker}.US"
-            params = {
-                "api_token": "REMOVED_API_TOKEN",
-                "fmt": "json",
-                "period": "d"
-            }
-            response = requests.get(hist_url, params=params)
-            if response.status_code != 200:
-                raise ValueError(f"Fallback failed: EOD history fetch error: {response.text}")
+            history = stock.history(period="5d")
+            if not history.empty:
+                price = history["Close"].dropna().iloc[-1]
+        except Exception:
+            price = None
 
-            df = pd.DataFrame(response.json())
-            df['date'] = pd.to_datetime(df['date'])
-            df.set_index('date', inplace=True)
-            df.sort_index(inplace=True)
-            df['log_return'] = np.log(df['adjusted_close'] / df['adjusted_close'].shift(1))
-            hist_vol = df['log_return'].std() * np.sqrt(252)
+    if not price or not np.isfinite(price) or price <= 0:
+        raise ValueError(f"Yahoo Finance returned no price for {ticker}")
+    return {"price": float(price), "name": str(name)}
 
-            # Use this volatility to simulate an ATM option price
-            S = df['adjusted_close'][-1]
-            K = round(S)  # ATM
-            T = 30 / 365
-            r = self.risk_free_rate
-            sigma = hist_vol
-            option_type = 'call'
 
-            # Simulate option price using this historical vol
-            option_price = self._bs_price(S, K, T, r, sigma, option_type)
+@st.cache_data(ttl=CACHE_TTL_SECONDS, show_spinner=False)
+def fetch_expirations(ticker):
+    """Return the list of option expiration dates ('YYYY-MM-DD') from Yahoo."""
+    expirations = list(yf.Ticker(ticker).options or [])
+    if not expirations:
+        raise ValueError(f"Yahoo Finance returned no option expirations for {ticker}")
+    return expirations
 
-            # Now solve for implied vol given this option price
-            iv = self._calculate_iv_newton(option_price, S, K, T, r, option_type)
 
-            # Store simulated expiration data for later use
-            self.simulated_option = {
-                "iv": iv,
-                "strike": K,
-                "type": option_type,
-                "expiration": (datetime.today() + timedelta(days=30)).strftime('%Y-%m-%d')
-            }
-            self.current_price = S
-            base_date = datetime.today()
-            self.available_expirations = [
-                (base_date + timedelta(days=7)).strftime('%Y-%m-%d'),    # Nearest
-                (base_date + timedelta(days=90)).strftime('%Y-%m-%d'),   # ~3 Months
-                (base_date + timedelta(days=180)).strftime('%Y-%m-%d'),  # ~6 Months
-                (base_date + timedelta(days=365)).strftime('%Y-%m-%d')   # ~1 Year
+@st.cache_data(ttl=CACHE_TTL_SECONDS, show_spinner=False)
+def fetch_option_chain(ticker, expiration):
+    """Return one expiration's calls and puts from Yahoo as a single DataFrame.
+
+    Adds a 'flag' column ('call' or 'put') and resets the index so every row
+    has a unique label. (Without the reset, call row 12 and put row 12 share a
+    label and a lookup by label returns both.)
+    """
+    chain = yf.Ticker(ticker).option_chain(expiration)
+    calls = chain.calls.copy()
+    calls["flag"] = "call"
+    puts = chain.puts.copy()
+    puts["flag"] = "put"
+    combined = pd.concat([calls, puts], ignore_index=True)
+    if combined.empty:
+        raise ValueError(f"Yahoo Finance returned an empty option chain for {ticker} {expiration}")
+    return combined
+
+
+@st.cache_data(ttl=CACHE_TTL_SECONDS, show_spinner=False)
+def fetch_close_history(ticker, days):
+    """Return the last `days` daily closing prices from Yahoo as a Series."""
+    history = yf.Ticker(ticker).history(period=f"{int(days)}d")
+    if history is None or history.empty or "Close" not in history:
+        raise ValueError(f"Yahoo Finance returned no price history for {ticker}")
+    closes = history["Close"].dropna()
+    if closes.empty:
+        raise ValueError(f"Yahoo Finance returned no closing prices for {ticker}")
+    return closes
+
+
+@st.cache_data(ttl=CACHE_TTL_SECONDS, show_spinner=False)
+def _fetch_treasury_yield():
+    """Return the 13-week US Treasury bill yield as a decimal (0.045 = 4.5%).
+
+    ^IRX is quoted in percent, so it is divided by 100. Raises on failure so
+    that a failed lookup is not cached.
+    """
+    closes = fetch_close_history("^IRX", 5)
+    rate = float(closes.iloc[-1]) / 100.0
+    if not np.isfinite(rate) or rate < 0:
+        raise ValueError("Treasury yield lookup returned an invalid value")
+    return rate
+
+
+def fetch_risk_free_rate():
+    """Return the current risk-free rate, or a fixed default if it is unavailable."""
+    try:
+        return _fetch_treasury_yield()
+    except Exception:
+        return FALLBACK_RISK_FREE_RATE
+
+
+def _parse_eod_options(payload):
+    """Turn an EOD Historical Data options response into (price, chains).
+
+    `chains` maps 'YYYY-MM-DD' -> DataFrame with columns
+    strike / lastPrice / bid / ask / flag, the same shape Yahoo chains have.
+
+    Two response layouts are understood:
+      * the documented one: {"lastTradePrice": ..., "data": [
+            {"expirationDate": ..., "options": {"CALL": [...], "PUT": [...]}}]}
+      * the older one this app was first written against:
+            {"underlying_price": ..., "options": {date: {"calls": [...], "puts": [...]}}}
+    """
+    price = payload.get("lastTradePrice") or payload.get("underlying_price")
+    raw_chains = {}  # expiration -> list of (flag, contract dict)
+
+    # Documented layout: a list of blocks, one per expiration.
+    for block in payload.get("data") or []:
+        expiration = block.get("expirationDate")
+        options = block.get("options") or {}
+        rows = [("call", row) for row in options.get("CALL") or []]
+        rows += [("put", row) for row in options.get("PUT") or []]
+        if expiration and rows:
+            raw_chains[expiration] = rows
+
+    # Older layout: a dict keyed by expiration.
+    legacy = payload.get("options")
+    if isinstance(legacy, dict):
+        for expiration, options in legacy.items():
+            options = options or {}
+            rows = [("call", row) for row in options.get("calls") or []]
+            rows += [("put", row) for row in options.get("puts") or []]
+            if rows:
+                raw_chains[expiration] = rows
+
+    # Convert each expiration's contracts into a tidy numeric DataFrame.
+    chains = {}
+    for expiration, rows in raw_chains.items():
+        frame = pd.DataFrame(
+            [
+                {
+                    "strike": row.get("strike"),
+                    "lastPrice": row.get("lastPrice"),
+                    "bid": row.get("bid"),
+                    "ask": row.get("ask"),
+                    "flag": flag,
+                }
+                for flag, row in rows
             ]
-            self.simulated_expirations = {
-                exp: self.simulated_option for exp in self.available_expirations
-            }
+        )
+        for column in ("strike", "lastPrice", "bid", "ask"):
+            frame[column] = pd.to_numeric(frame[column], errors="coerce")
+        frame = frame.dropna(subset=["strike"]).reset_index(drop=True)
+        if not frame.empty:
+            chains[expiration] = frame
+    return price, chains
 
-            self.simulated_fallback = True
-        except Exception as e:
-            raise ValueError(f"Fallback IV estimation failed: {e}")
+
+@st.cache_data(ttl=CACHE_TTL_SECONDS, show_spinner=False)
+def fetch_eod_options(ticker, api_token):
+    """Return (price, chains) for a ticker from the EOD Historical Data API.
+
+    The options endpoint needs a paid EOD plan. A free token gets an error
+    here, which the caller records and then moves on to the next source.
+    """
+    response = requests.get(
+        f"https://eodhistoricaldata.com/api/options/{ticker}",
+        params={"api_token": api_token, "fmt": "json"},
+        timeout=HTTP_TIMEOUT_SECONDS,
+    )
+    if response.status_code != 200:
+        raise ValueError(f"EOD options request failed with HTTP {response.status_code}")
+    price, chains = _parse_eod_options(response.json())
+    if not chains:
+        raise ValueError(f"EOD returned no options data for {ticker}")
+    if not price or price <= 0:
+        raise ValueError(f"EOD returned no underlying price for {ticker}")
+    return float(price), chains
 
 
+@st.cache_data(ttl=CACHE_TTL_SECONDS, show_spinner=False)
+def fetch_eod_close_history(ticker, api_token):
+    """Return daily adjusted closing prices from EOD Historical Data as a Series."""
+    response = requests.get(
+        f"https://eodhistoricaldata.com/api/eod/{ticker}.US",
+        params={"api_token": api_token, "fmt": "json", "period": "d"},
+        timeout=HTTP_TIMEOUT_SECONDS,
+    )
+    if response.status_code != 200:
+        raise ValueError(f"EOD price history request failed with HTTP {response.status_code}")
+    frame = pd.DataFrame(response.json())
+    if frame.empty or "adjusted_close" not in frame or "date" not in frame:
+        raise ValueError(f"EOD returned no price history for {ticker}")
+    frame["date"] = pd.to_datetime(frame["date"])
+    frame = frame.set_index("date").sort_index()
+    closes = pd.to_numeric(frame["adjusted_close"], errors="coerce").dropna()
+    if closes.empty:
+        raise ValueError(f"EOD returned no closing prices for {ticker}")
+    return closes
+
+
+@st.cache_data(show_spinner=False)
+def load_logo_data_uri():
+    """Return the logo as a base64 'data:' URI for CSS, or '' if the file is missing."""
+    try:
+        encoded = base64.b64encode(LOGO_PATH.read_bytes()).decode("ascii")
+        return f"data:image/png;base64,{encoded}"
+    except OSError:
+        return ""
+
+
+# =============================================================================
+# 3. MATH HELPERS
+# =============================================================================
+
+
+def bs_price(S, K, t, r, sigma, option_type="call"):
+    """Black-Scholes price of a European option.
+
+    S     - current stock price
+    K     - strike price
+    t     - time to expiry, in years
+    r     - risk-free rate, as a decimal
+    sigma - annualized volatility, as a decimal
+    """
+    d1 = (np.log(S / K) + (r + 0.5 * sigma**2) * t) / (sigma * np.sqrt(t))
+    d2 = d1 - sigma * np.sqrt(t)
+    if option_type.lower() == "call":
+        return S * norm.cdf(d1) - K * np.exp(-r * t) * norm.cdf(d2)
+    return K * np.exp(-r * t) * norm.cdf(-d2) - S * norm.cdf(-d1)
+
+
+def bs_vega(S, K, t, r, sigma):
+    """Vega: how much the option price changes per unit change in volatility.
+
+    It is the same for calls and puts, and it is the derivative Newton's
+    method needs when solving for implied volatility.
+    """
+    d1 = (np.log(S / K) + (r + 0.5 * sigma**2) * t) / (sigma * np.sqrt(t))
+    return S * np.sqrt(t) * norm.pdf(d1)
+
+
+def implied_volatility(option_price, S, K, t, r, option_type="call",
+                       max_iterations=100, precision=1e-8):
+    """Find the volatility that makes Black-Scholes match a market price.
+
+    Returns the annualized implied volatility as a decimal, or NaN when no
+    volatility can explain the price (for example a stale quote that is below
+    the option's intrinsic value).
+
+    Method: Newton-Raphson first, because it converges in a handful of steps
+    for normal quotes. If it wanders out of bounds or stalls (vega is tiny for
+    deep in/out-of-the-money options), fall back to bisection, which is slower
+    but cannot fail because the price always rises with volatility.
+    """
+    values = (option_price, S, K, t, r)
+    if any(v is None or not np.isfinite(v) for v in values) or min(option_price, S, K, t) <= 0:
+        return np.nan
+
+    # No-arbitrage bounds. A price outside them has no implied volatility.
+    discounted_strike = K * np.exp(-r * t)
+    if option_type.lower() == "call":
+        lower_bound = max(S - discounted_strike, 0.0)
+        upper_bound = S
+    else:
+        lower_bound = max(discounted_strike - S, 0.0)
+        upper_bound = discounted_strike
+    if option_price <= lower_bound + 1e-10 or option_price >= upper_bound:
+        return np.nan
+
+    # --- Newton-Raphson: sigma_next = sigma - (BS(sigma) - price) / vega -----
+    sigma = 0.3  # A typical equity volatility makes a good starting guess.
+    for _ in range(max_iterations):
+        difference = bs_price(S, K, t, r, sigma, option_type) - option_price
+        if abs(difference) < precision:
+            return float(sigma)
+        vega = bs_vega(S, K, t, r, sigma)
+        if vega < 1e-8:
+            break  # Too flat to take a reliable step.
+        sigma -= difference / vega
+        if not (IV_LOWER_BOUND < sigma < IV_UPPER_BOUND):
+            break  # Stepped outside the sensible range.
+
+    # --- Bisection fallback ---------------------------------------------------
+    low, high = IV_LOWER_BOUND, IV_UPPER_BOUND
+    if (bs_price(S, K, t, r, low, option_type) > option_price
+            or bs_price(S, K, t, r, high, option_type) < option_price):
+        return np.nan  # The answer is outside the search range.
+    for _ in range(200):
+        mid = 0.5 * (low + high)
+        if bs_price(S, K, t, r, mid, option_type) > option_price:
+            high = mid
+        else:
+            low = mid
+        if high - low < 1e-9:
+            break
+    return float(0.5 * (low + high))
+
+
+def time_to_expiry(expiration_date):
+    """Return (years, days) from today until an expiration date string.
+
+    At least one day is always assumed so that an option expiring today does
+    not cause a division by zero in Black-Scholes.
+    """
+    expiry = datetime.strptime(expiration_date, "%Y-%m-%d").date()
+    days_to_expiry = (expiry - date.today()).days
+    years = max(days_to_expiry, 1) / CALENDAR_DAYS_PER_YEAR
+    return years, days_to_expiry
+
+
+def annualized_volatility(closes):
+    """Annualized volatility (decimal) of a Series of daily closing prices."""
+    log_returns = np.log(closes / closes.shift(1)).dropna()
+    if len(log_returns) < 2:
+        return np.nan
+    return float(log_returns.std() * np.sqrt(TRADING_DAYS_PER_YEAR))
+
+
+def simulate_price_paths(start_price, annual_volatility, num_days, num_paths):
+    """Simulate daily stock prices as a random walk in log space.
+
+    Returns an array shaped (num_days, num_paths). Row 0 is today's price.
+
+    Each step is one calendar day, so the annual volatility is scaled by
+    sqrt(1/365). The model has no drift term: each day's log return is drawn
+    from a normal distribution centered on zero, as in the fund's original
+    spreadsheet model.
+    """
+    daily_volatility = annual_volatility / np.sqrt(CALENDAR_DAYS_PER_YEAR)
+    paths = np.zeros((num_days, num_paths))
+    paths[0, :] = start_price
+    for day in range(1, num_days):
+        random_returns = np.random.normal(loc=0, scale=daily_volatility, size=num_paths)
+        paths[day, :] = paths[day - 1, :] * np.exp(random_returns)
+    return paths
+
+
+# =============================================================================
+# 4. SINGLE-STOCK ANALYZER
+# =============================================================================
+
+
+class ImpliedVolatilityAnalyzer:
+    """Loads market data for one ticker and computes its volatility metrics.
+
+    After construction these attributes are set:
+      ticker                 - upper-case symbol
+      company_name           - display name (the symbol if no name was found)
+      current_price          - latest stock price
+      risk_free_rate         - rate used in Black-Scholes
+      available_expirations  - list of 'YYYY-MM-DD' strings
+      data_source            - SOURCE_YAHOO, SOURCE_EOD or SOURCE_HISTORICAL
+      source_errors          - list of (source name, reason) for sources that failed
+    """
+
+    def __init__(self, ticker, risk_free_rate=None):
+        self.ticker = (ticker or "").strip().upper()
+        if not TICKER_PATTERN.match(self.ticker):
+            raise ValueError(f"'{ticker}' is not a valid ticker symbol.")
+
+        # Use the caller's rate if given, otherwise the live T-bill yield.
+        self.risk_free_rate = risk_free_rate if risk_free_rate is not None else fetch_risk_free_rate()
+
+        self.company_name = self.ticker
+        self.current_price = None
+        self.available_expirations = []
+        self.data_source = None
+        self.source_errors = []        # Why each failed source failed.
+        self._eod_chains = {}          # EOD option chains, by expiration.
+        self._fallback_closes = None   # Price history used in historical mode.
+        self._fallback_volatility = None
+        self._metrics = None           # Cached result of get_iv_by_timeframes().
+
+        self._load_market_data()
+
+    # ------------------------------------------------------------------
+    # Loading data
+    # ------------------------------------------------------------------
+
+    def _load_market_data(self):
+        """Try each data source in order and stop at the first that works.
+
+        Every failure is recorded in `source_errors` so the UI can show it.
+        If all sources fail, one error listing every reason is raised.
+        """
+        loaders = [
+            ("Yahoo Finance options", self._load_from_yahoo),
+            ("EOD Historical Data options", self._load_from_eod),
+            ("Historical-volatility estimate", self._load_historical_estimate),
+        ]
+        for source_name, loader in loaders:
+            try:
+                loader()
+                return
+            except Exception as error:
+                # Keep the exception type: "YFRateLimitError" tells you far
+                # more than a bare message would.
+                self.source_errors.append((source_name, f"{type(error).__name__}: {error}"))
+
+        reasons = "; ".join(f"{name} -> {reason}" for name, reason in self.source_errors)
+        raise RuntimeError(
+            f"Could not load market data for {self.ticker}. Check that the ticker is spelled "
+            f"correctly and has listed options. Details: {reasons}"
+        )
+
+    def _load_from_yahoo(self):
+        """Source (a): live option chain and quote from Yahoo Finance."""
+        self.available_expirations = fetch_expirations(self.ticker)
+        quote = fetch_quote(self.ticker)
+        self.current_price = quote["price"]
+        self.company_name = quote["name"]
+        self.data_source = SOURCE_YAHOO
+
+    def _load_from_eod(self):
+        """Source (b): option chain from EOD Historical Data. Needs a token."""
+        token = get_secret(EOD_TOKEN_NAME)
+        if not token:
+            raise ValueError(f"skipped because no {EOD_TOKEN_NAME} secret is configured")
+        self.current_price, self._eod_chains = fetch_eod_options(self.ticker, token)
+        self.available_expirations = sorted(self._eod_chains.keys())
+        self.data_source = SOURCE_EOD
+
+    def _load_historical_estimate(self):
+        """Source (c): no option prices at all, so estimate from price history.
+
+        Realized volatility over the past year stands in for implied
+        volatility. Price history comes from Yahoo if possible, otherwise from
+        EOD when a token is configured.
+        """
+        closes = None
+        try:
+            closes = fetch_close_history(self.ticker, TRADING_DAYS_PER_YEAR + 1)
+        except Exception as yahoo_error:
+            token = get_secret(EOD_TOKEN_NAME)
+            if not token:
+                raise ValueError(
+                    f"Yahoo price history failed ({type(yahoo_error).__name__}: {yahoo_error}) "
+                    f"and no {EOD_TOKEN_NAME} secret is configured"
+                )
+            closes = fetch_eod_close_history(self.ticker, token).tail(TRADING_DAYS_PER_YEAR + 1)
+
+        volatility = annualized_volatility(closes)
+        if not np.isfinite(volatility) or volatility <= 0:
+            raise ValueError("not enough price history to estimate volatility")
+
+        self._fallback_closes = closes
+        self._fallback_volatility = volatility
+        # .iloc[-1] is the last row by position. (Plain [-1] looks for a row
+        # *labelled* -1 on a date index and raises KeyError in pandas 3.)
+        self.current_price = float(closes.iloc[-1])
+
+        # There are no real expirations, so invent the four horizons.
+        today = datetime.today()
+        self.available_expirations = [
+            (today + timedelta(days=days)).strftime("%Y-%m-%d") for days in SIMULATED_HORIZON_DAYS
+        ]
+        self.data_source = SOURCE_HISTORICAL
+
+    # ------------------------------------------------------------------
+    # Implied volatility
+    # ------------------------------------------------------------------
 
     def get_options_data(self, expiration_date=None):
-        if getattr(self, "simulated_fallback", False):
-            if expiration_date is None:
-                expiration_date = list(self.simulated_expirations.keys())[0]
-            opt = self.simulated_expirations.get(expiration_date, self.simulated_option)
+        """Return (option chain DataFrame, expiration date) for one expiration.
 
-            df = pd.DataFrame([{
-                "strike": opt["strike"],
-                "lastPrice": self._bs_price(self.current_price, opt["strike"], 30/365, self.risk_free_rate, opt["iv"]),
-                "flag": opt["type"]
-            }])
-            return df, opt["expiration"]
-        elif self.eod_fallback:
-            if expiration_date is None:
-                expiration_date = self.eod_expirations[0]
-            options = self.eod_options_data.get(expiration_date, {})
-            calls = pd.DataFrame(options.get("calls", []))
-            puts = pd.DataFrame(options.get("puts", []))
-            return pd.concat([calls.assign(flag='call'), puts.assign(flag='put')]), expiration_date
-        else:
-            if expiration_date is None:
-                expiration_date = self.available_expirations[0]
-            options_chain = self.stock.option_chain(expiration_date)
-            return options_chain, expiration_date
+        The DataFrame has strike / lastPrice / bid / ask / flag columns whatever
+        the source. Not available in historical mode, which has no options.
+        """
+        if self.data_source == SOURCE_HISTORICAL:
+            raise ValueError("No option chain is available in historical-estimate mode.")
+        if expiration_date is None:
+            expiration_date = self.available_expirations[0]
+        if self.data_source == SOURCE_EOD:
+            return self._eod_chains[expiration_date], expiration_date
+        return fetch_option_chain(self.ticker, expiration_date), expiration_date
 
+    @staticmethod
+    def _market_price(option_row):
+        """Best available market price for one contract.
 
-
-    def _calculate_time_to_expiry(self, expiration_date):
-        today = date.today()
-        exp_date = datetime.strptime(expiration_date, '%Y-%m-%d').date()
-        days_to_exp = (exp_date - today).days
-        t = max(days_to_exp, 5) / 365.0
-        return t, days_to_exp
-
-    def _bs_price(self, S, K, t, r, sigma, option_type='call'):
-        d1 = (np.log(S / K) + (r + 0.5 * sigma**2) * t) / (sigma * np.sqrt(t))
-        d2 = d1 - sigma * np.sqrt(t)
-        if option_type.lower() == 'call':
-            return S * norm.cdf(d1) - K * np.exp(-r * t) * norm.cdf(d2)
-        else:
-            return K * np.exp(-r * t) * norm.cdf(-d2) - S * norm.cdf(-d1)
-
-    def _calculate_iv_newton(self, option_price, S, K, t, r, option_type='call', max_iterations=100, precision=1e-8):
-        sigma = 0.3
-        for i in range(max_iterations):
-            price = self._bs_price(S, K, t, r, sigma, option_type)
-            vega = S * np.sqrt(t) * norm.pdf((np.log(S / K) + (r + 0.5 * sigma**2) * t) / (sigma * np.sqrt(t)))
-            if abs(price - option_price) < precision:
-                return sigma
-            sigma -= (price - option_price) / max(vega, 1e-8)
-            sigma = max(0.01, min(sigma, 2.0))
-        return sigma
+        Prefers the midpoint of bid and ask, because it reflects the market
+        right now. Falls back to the last traded price, which can be hours or
+        days stale for thinly traded contracts.
+        """
+        bid = option_row.get("bid", np.nan)
+        ask = option_row.get("ask", np.nan)
+        if pd.notna(bid) and pd.notna(ask) and bid > 0 and ask >= bid:
+            return (bid + ask) / 2.0
+        return option_row.get("lastPrice", np.nan)
 
     def calculate_iv(self, options_chain, expiration_date):
-        if isinstance(options_chain, pd.DataFrame):  # EOD or simulated
-            all_options = options_chain.copy()
-        else:  # yfinance option_chain object
-            calls = options_chain.calls.copy()
-            calls['flag'] = 'call'
-            puts = options_chain.puts.copy()
-            puts['flag'] = 'put'
-            all_options = pd.concat([calls, puts])
+        """Return (iv, strike, 'call'/'put') for the at-the-money option.
 
-        all_options['strike_diff'] = abs(all_options['strike'] - self.current_price)
-        closest_option = all_options.loc[all_options['strike_diff'].idxmin()].copy()
-        if isinstance(closest_option, pd.DataFrame):
-            closest_option = closest_option.iloc[0]
-        t, _ = self._calculate_time_to_expiry(expiration_date)
-        iv = self._calculate_iv_newton(
-            option_price=closest_option['lastPrice'],
-            S=self.current_price,
-            K=closest_option['strike'],
-            t=t,
-            r=self.risk_free_rate,
-            option_type=closest_option['flag']
+        Walks outward from the strike closest to the current price and uses
+        the first contract whose price yields a valid implied volatility.
+        """
+        options = options_chain.reset_index(drop=True).copy()
+        options["strike_diff"] = (options["strike"] - self.current_price).abs()
+        # A stable sort keeps calls ahead of puts when two strikes tie.
+        options = options.sort_values("strike_diff", kind="stable")
+
+        years, _ = time_to_expiry(expiration_date)
+        for _, option in options.head(MAX_CONTRACTS_TO_TRY).iterrows():
+            iv = implied_volatility(
+                option_price=self._market_price(option),
+                S=self.current_price,
+                K=option["strike"],
+                t=years,
+                r=self.risk_free_rate,
+                option_type=option["flag"],
+            )
+            if np.isfinite(iv):
+                return iv, float(option["strike"]), option["flag"]
+
+        raise ValueError(
+            f"No near-the-money option expiring {expiration_date} has a usable price for {self.ticker}"
         )
-        return iv, closest_option['strike'], closest_option['flag']
 
+    def _select_expirations(self):
+        """Pick the available expiration closest to each target horizon.
 
+        Returns {"nearest": 'YYYY-MM-DD', "three_months": ..., ...}.
+        """
+        today = date.today()
+        expirations = [datetime.strptime(exp, "%Y-%m-%d").date() for exp in self.available_expirations]
+
+        # Skip expirations only days away (see MIN_DAYS_TO_EXPIRY) unless that
+        # would leave nothing to choose from.
+        usable = [exp for exp in expirations if (exp - today).days >= MIN_DAYS_TO_EXPIRY]
+        candidates = usable or expirations
+
+        selected = {}
+        for key, days_ahead in TARGET_HORIZONS.items():
+            target = today + timedelta(days=days_ahead)
+            closest = min(candidates, key=lambda exp: abs(exp - target))
+            selected[key] = closest.strftime("%Y-%m-%d")
+        return selected
 
     def get_iv_by_timeframes(self):
-        today = date.today()
-        expiration_dates = [datetime.strptime(exp, '%Y-%m-%d').date() for exp in self.available_expirations]
-        target_durations = {
-            "nearest": timedelta(days=0),
-            "three_months": timedelta(days=90),
-            "six_months": timedelta(days=180),
-            "one_year": timedelta(days=365)
-        }
-        selected_expirations = {}
-        for key, target_offset in target_durations.items():
-            target_date = today + target_offset
-            closest_exp = min(expiration_dates, key=lambda x: abs(x - target_date))
-            selected_expirations[key] = closest_exp.strftime('%Y-%m-%d')
+        """Return volatility metrics for the four horizons as one 16-item tuple:
 
-        nearest_iv, nearest_strike, nearest_type = self.calculate_iv(self.get_options_data(selected_expirations["nearest"])[0], selected_expirations["nearest"])
-        three_month_iv, three_month_strike, three_month_type = self.calculate_iv(self.get_options_data(selected_expirations["three_months"])[0], selected_expirations["three_months"])
-        six_month_iv, six_month_strike, six_month_type = self.calculate_iv(self.get_options_data(selected_expirations["six_months"])[0], selected_expirations["six_months"])
-        one_year_iv, one_year_strike, one_year_type = self.calculate_iv(self.get_options_data(selected_expirations["one_year"])[0], selected_expirations["one_year"])
-        return (
-            nearest_iv, three_month_iv, six_month_iv, one_year_iv,
-            selected_expirations["nearest"], selected_expirations["three_months"],
-            selected_expirations["six_months"], selected_expirations["one_year"],
-            nearest_strike, three_month_strike, six_month_strike, one_year_strike,
-            nearest_type, three_month_type, six_month_type, one_year_type
-        )
+            (nearest_iv, three_month_iv, six_month_iv, one_year_iv,
+             nearest_date, three_month_date, six_month_date, one_year_date,
+             nearest_strike, three_month_strike, six_month_strike, one_year_strike,
+             nearest_type, three_month_type, six_month_type, one_year_type)
+
+        IVs are decimals (0.25 = 25%). The result is computed once and reused,
+        because the overview, Monte Carlo and Excel tabs all need it and each
+        computation downloads up to four option chains.
+        """
+        if self._metrics is not None:
+            return self._metrics
+
+        if self.data_source == SOURCE_HISTORICAL:
+            # No option prices: every horizon shows realized volatility, with
+            # the strike set to the nearest whole dollar (at the money).
+            dates = list(self.available_expirations)
+            ivs = [self._fallback_volatility] * len(dates)
+            strikes = [float(round(self.current_price))] * len(dates)
+            types = ["call"] * len(dates)
+        else:
+            selected = self._select_expirations()
+            dates, ivs, strikes, types = [], [], [], []
+            for key in TARGET_HORIZONS:
+                expiration = selected[key]
+                chain, _ = self.get_options_data(expiration)
+                iv, strike, option_type = self.calculate_iv(chain, expiration)
+                dates.append(expiration)
+                ivs.append(iv)
+                strikes.append(strike)
+                types.append(option_type)
+
+        self._metrics = (*ivs, *dates, *strikes, *types)
+        return self._metrics
+
+    # ------------------------------------------------------------------
+    # Historical volatility
+    # ------------------------------------------------------------------
+
+    def _get_closes(self, days):
+        """Return the last `days` daily closes, or an empty Series if unavailable."""
+        try:
+            return fetch_close_history(self.ticker, days)
+        except Exception:
+            # Yahoo history is unavailable. Reuse the history that was loaded
+            # for the historical estimate, if there is one.
+            if self._fallback_closes is not None:
+                return self._fallback_closes.tail(days)
+            return pd.Series(dtype=float)
 
     def get_historical_volatility(self, days=30):
-        try:
-            historical_data = self.stock.history(period=f"{days+10}d")
-            historical_data["log_return"] = np.log(historical_data["Close"] / historical_data["Close"].shift(1))
-            return historical_data["log_return"].std() * np.sqrt(252) * 100
-        except:
+        """Annualized realized volatility over the last `days` trading days, in percent.
+
+        `days` returns need `days + 1` closing prices. Returns NaN if the
+        price history is unavailable.
+        """
+        closes = self._get_closes(days + 1)
+        if closes.empty:
             return np.nan
+        return annualized_volatility(closes) * 100
 
     def get_historical_returns(self, days=252):
-        try:
-            historical_data = self.stock.history(period=f"{days}d")
-            historical_data["log_return"] = np.log(historical_data["Close"] / historical_data["Close"].shift(1))
-            return historical_data["log_return"].dropna()
-        except:
-            return pd.Series([])
-        
-    
-    def _find_correlated_sp500(self, days=252):
-        try:
-            target_hist = self.stock.history(period=f"{days}d")['Close'].pct_change().dropna()
-            sp500 = get_sp500_tickers()
-            correlations = {}
-            for sym in sp500:
-                try:
-                    sp_hist = yf.Ticker(sym).history(period=f"{days}d")['Close'].pct_change().dropna()
-                    aligned = pd.concat([target_hist, sp_hist], axis=1).dropna()
-                    if len(aligned) > 30:  # Ensure enough overlap
-                        corr = aligned.corr().iloc[0, 1]
-                        correlations[sym] = corr
-                except:
-                    continue
-            if correlations:
-                sorted_corr = sorted(correlations.items(), key=lambda x: abs(x[1]), reverse=True)
-                for ticker, corr in sorted_corr:
-                    if yf.Ticker(ticker).options:
-                        return ticker
-        except:
-            return None
-        return None
-    
+        """Daily log returns over the last `days` trading days (used for correlations)."""
+        closes = self._get_closes(days)
+        if closes.empty:
+            return pd.Series(dtype=float)
+        return np.log(closes / closes.shift(1)).dropna()
+
+    # ------------------------------------------------------------------
+    # Display: overview tab
+    # ------------------------------------------------------------------
 
     def display_iv_metrics(self):
-        metrics = self.get_iv_by_timeframes()
+        """Render the Overview tab: IVs, expected moves and historical volatility."""
         (nearest_iv, three_month_iv, six_month_iv, one_year_iv,
          nearest_date, three_month_date, six_month_date, one_year_date,
          nearest_strike, three_month_strike, six_month_strike, one_year_strike,
-         nearest_type, three_month_type, six_month_type, one_year_type) = metrics
+         nearest_type, three_month_type, six_month_type, one_year_type) = self.get_iv_by_timeframes()
 
         hist_vol_30d = self.get_historical_volatility(days=30)
-        hist_vol_1y = self.get_historical_volatility(days=252)
+        hist_vol_1y = self.get_historical_volatility(days=TRADING_DAYS_PER_YEAR)
 
-        st.markdown(f"<h3 style='color: {CSS_PRIMARY_COLOR};'>Implied Volatility Metrics for {self.stock.info.get('longName', self.ticker)} ({self.ticker})</h3>", unsafe_allow_html=True)
+        # The company name comes from an outside API and is inserted into HTML,
+        # so escape it first.
+        safe_name = html.escape(self.company_name)
+        st.markdown(f"<h3 style='color: {CSS_PRIMARY_COLOR};'>Implied Volatility Metrics for {safe_name} ({self.ticker})</h3>", unsafe_allow_html=True)
         st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'><strong>Current Price:</strong> ${self.current_price:.2f}</p>", unsafe_allow_html=True)
         st.markdown(f"<hr style='border: 1px solid {CSS_TEXT_COLOR};'>", unsafe_allow_html=True)
 
+        # --- Implied volatility at each horizon --------------------------
         st.markdown(f"<h4 style='color: {CSS_PRIMARY_COLOR};'>Implied Volatilities</h4>", unsafe_allow_html=True)
         st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>- <strong>Nearest (Exp: {nearest_date})</strong>: Strike: ${nearest_strike:.2f} ({nearest_type.upper()}), IV: {nearest_iv*100:.2f}%</p>", unsafe_allow_html=True)
         st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>- <strong>~3 Months (Exp: {three_month_date})</strong>: Strike: ${three_month_strike:.2f} ({three_month_type.upper()}), IV: {three_month_iv*100:.2f}%</p>", unsafe_allow_html=True)
         st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>- <strong>~6 Months (Exp: {six_month_date})</strong>: Strike: ${six_month_strike:.2f} ({six_month_type.upper()}), IV: {six_month_iv*100:.2f}%</p>", unsafe_allow_html=True)
         st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>- <strong>~1 Year (Exp: {one_year_date})</strong>: Strike: ${one_year_strike:.2f} ({one_year_type.upper()}), IV: {one_year_iv*100:.2f}%</p>", unsafe_allow_html=True)
 
+        # --- Expected move by each expiration: price * IV * sqrt(time) ----
         st.markdown(f"<h4 style='color: {CSS_PRIMARY_COLOR};'>Expected Price Movements (IV)</h4>", unsafe_allow_html=True)
         for iv, exp_date in zip([nearest_iv, three_month_iv, six_month_iv, one_year_iv],
-                                  [nearest_date, three_month_date, six_month_date, one_year_date]):
+                                [nearest_date, three_month_date, six_month_date, one_year_date]):
             if not np.isnan(iv):
-                t, _ = self._calculate_time_to_expiry(exp_date)
-                expected_move = self.current_price * iv * np.sqrt(t)
+                years, _ = time_to_expiry(exp_date)
+                expected_move = self.current_price * iv * np.sqrt(years)
                 st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>- By {exp_date}: ±${expected_move:.2f}</p>", unsafe_allow_html=True)
 
+        # --- Historical (realized) volatility ------------------------------
         st.markdown(f"<h4 style='color: {CSS_PRIMARY_COLOR};'>Historical Volatility</h4>", unsafe_allow_html=True)
         st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>- <strong>30-Day:</strong> {hist_vol_30d:.2f}%</p>", unsafe_allow_html=True)
         st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>- <strong>1-Year:</strong> {hist_vol_1y:.2f}%</p>", unsafe_allow_html=True)
 
+        # --- Expected move implied by historical volatility ----------------
         st.markdown(f"<h4 style='color: {CSS_PRIMARY_COLOR};'>Expected Price Movements (HV)</h4>", unsafe_allow_html=True)
-        for hv, days in zip([hist_vol_30d, hist_vol_1y], [30, 252]):
+        for hv, days in zip([hist_vol_30d, hist_vol_1y], [30, TRADING_DAYS_PER_YEAR]):
             if not np.isnan(hv):
-                t = days / 252
-                expected_move = self.current_price * (hv / 100) * np.sqrt(t)
+                years = days / TRADING_DAYS_PER_YEAR
+                expected_move = self.current_price * (hv / 100) * np.sqrt(years)
                 st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>- Over {days} days: ±${expected_move:.2f}</p>", unsafe_allow_html=True)
 
         st.markdown(f"<h4 style='color: {CSS_PRIMARY_COLOR};'>Explanation</h4>", unsafe_allow_html=True)
@@ -542,23 +830,32 @@ class ImpliedVolatilityAnalyzer:
             "<li><strong>Historical Volatility (HV)</strong>: Reflects past price fluctuations.</li>"
             "<li><strong>IV vs. HV</strong>: Compare to assess if options are overpriced or underpriced.</li>"
             "</ul>",
-            unsafe_allow_html=True
+            unsafe_allow_html=True,
         )
 
+    # ------------------------------------------------------------------
+    # Display: Excel data tab
+    # ------------------------------------------------------------------
+
     def display_data_for_excel(self):
-        metrics = self.get_iv_by_timeframes()
+        """Render the Excel Data tab.
+
+        Each block is tab-separated text. Streamlit's code blocks have a copy
+        button, and pasting into Excel splits the tabs into columns.
+        """
         (nearest_iv, three_month_iv, six_month_iv, one_year_iv,
          nearest_date, three_month_date, six_month_date, one_year_date,
          nearest_strike, three_month_strike, six_month_strike, one_year_strike,
-         nearest_type, three_month_type, six_month_type, one_year_type) = metrics
+         nearest_type, three_month_type, six_month_type, one_year_type) = self.get_iv_by_timeframes()
 
         hist_vol_30d = self.get_historical_volatility(days=30)
-        hist_vol_1y = self.get_historical_volatility(days=252)
+        hist_vol_1y = self.get_historical_volatility(days=TRADING_DAYS_PER_YEAR)
 
         st.markdown(f"<h2 style='color: {CSS_PRIMARY_COLOR};'>Data for Excel Integration</h2>", unsafe_allow_html=True)
         st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>For each output, copy the data below. (See output title on hover.)</p>", unsafe_allow_html=True)
-        st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>Paste into cell C8 in \"Table\" Excel Sheet</p>", unsafe_allow_html=True)
 
+        # --- Block 1: implied volatility table ------------------------------
+        st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>Paste into cell C8 in \"Table\" Excel Sheet</p>", unsafe_allow_html=True)
         iv_chart = "Expiration Date\tStrike Price\tOption Type\tImplied Volatility (%)\n"
         iv_chart += f"{nearest_date}\t{nearest_strike:.2f}\t{nearest_type.upper()}\t{nearest_iv*100:.2f}\n"
         iv_chart += f"{three_month_date}\t{three_month_strike:.2f}\t{three_month_type.upper()}\t{three_month_iv*100:.2f}\n"
@@ -566,236 +863,284 @@ class ImpliedVolatilityAnalyzer:
         iv_chart += f"{one_year_date}\t{one_year_strike:.2f}\t{one_year_type.upper()}\t{one_year_iv*100:.2f}"
         st.code(iv_chart, language="text")
 
+        # --- Block 2: expected price move by expiration ---------------------
         st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>Paste into cell C14 in \"Table\" Excel Sheet</p>", unsafe_allow_html=True)
         expected_moves_chart = "Expiration Date\tExpected Price Movement ($)\n"
         for iv, exp_date in zip([nearest_iv, three_month_iv, six_month_iv, one_year_iv],
-                                  [nearest_date, three_month_date, six_month_date, one_year_date]):
+                                [nearest_date, three_month_date, six_month_date, one_year_date]):
             if not np.isnan(iv):
-                t, _ = self._calculate_time_to_expiry(exp_date)
-                expected_move = self.current_price * iv * np.sqrt(t)
+                years, _ = time_to_expiry(exp_date)
+                expected_move = self.current_price * iv * np.sqrt(years)
                 expected_moves_chart += f"{exp_date}\t{expected_move:.2f}\n"
         st.code(expected_moves_chart.strip(), language="text")
 
+        # --- Block 3: historical volatility ---------------------------------
         st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>Paste into cell C20 in \"Table\" Excel Sheet</p>", unsafe_allow_html=True)
+        expected_move_30d = self.current_price * (hist_vol_30d / 100) * np.sqrt(30 / TRADING_DAYS_PER_YEAR) if not np.isnan(hist_vol_30d) else np.nan
+        expected_move_1y = self.current_price * (hist_vol_1y / 100) if not np.isnan(hist_vol_1y) else np.nan
         hv_chart = "Period\tHistorical Volatility (%)\tExpected Price Movement ($)\n"
-        expected_move_30d = self.current_price * (hist_vol_30d / 100) * np.sqrt(30 / 252) if not np.isnan(hist_vol_30d) else np.nan
-        expected_move_1y = self.current_price * (hist_vol_1y / 100) * np.sqrt(252 / 252) if not np.isnan(hist_vol_1y) else np.nan
         hv_chart += f"30-Day\t{hist_vol_30d:.2f}\t{expected_move_30d:.2f}\n"
         hv_chart += f"1-Year\t{hist_vol_1y:.2f}\t{expected_move_1y:.2f}"
         st.code(hv_chart, language="text")
 
+        # --- Block 4: Monte Carlo paths --------------------------------------
         st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>Paste into cell C5 in \"Monte Carlo\" Excel Sheet</p>", unsafe_allow_html=True)
         st.write("## Monte Carlo Simulation Data")
-        
-        num_paths = 6
-        sims_per_path = 5
+
+        num_paths = 6       # Columns written to Excel.
+        sims_per_path = 5   # Simulations averaged into each column, to smooth it.
         num_days = 365
-        one_year_iv = metrics[3]
         if np.isnan(one_year_iv) or one_year_iv <= 0:
             st.error("Error: 1-year IV is invalid. Cannot run Monte Carlo simulation.")
             return
 
-        daily_volatility = one_year_iv / np.sqrt(252)
-        S0 = self.current_price
-
+        # Each Excel column is the day-by-day average of `sims_per_path` runs.
         averaged_price_paths = np.zeros((num_days, num_paths))
         for path in range(num_paths):
-            price_paths = np.zeros((num_days, sims_per_path))
-            price_paths[0, :] = S0
-            for t in range(1, num_days):
-                random_returns = np.random.normal(loc=0, scale=daily_volatility, size=sims_per_path)
-                price_paths[t, :] = price_paths[t - 1, :] * np.exp(random_returns)
-            averaged_price_paths[:, path] = np.mean(price_paths, axis=1)
+            simulations = simulate_price_paths(self.current_price, one_year_iv, num_days, sims_per_path)
+            averaged_price_paths[:, path] = simulations.mean(axis=1)
 
         today = datetime.today()
-        date_range = [today + timedelta(days=i) for i in range(num_days)]
-        formatted_dates = [date.strftime('%Y-%m-%d') for date in date_range]
-        monte_carlo_chart = "Date\t" + "\t".join([f"Simulation {i+1}" for i in range(num_paths)]) + "\n"
+        formatted_dates = [(today + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(num_days)]
+        monte_carlo_chart = "Date\t" + "\t".join(f"Simulation {i+1}" for i in range(num_paths)) + "\n"
         for i in range(num_days):
-            monte_carlo_chart += f"{formatted_dates[i]}\t" + "\t".join([f"{averaged_price_paths[i, j]:.2f}" for j in range(num_paths)]) + "\n"
+            row = "\t".join(f"{averaged_price_paths[i, j]:.2f}" for j in range(num_paths))
+            monte_carlo_chart += f"{formatted_dates[i]}\t{row}\n"
         st.code(monte_carlo_chart.strip(), language="text")
 
+    # ------------------------------------------------------------------
+    # Display: Monte Carlo tab
+    # ------------------------------------------------------------------
+
     def monte_carlo_simulation(self, num_simulations=6, num_days=365):
-        metrics = self.get_iv_by_timeframes()
-        one_year_iv = metrics[3]
+        """Render the Monte Carlo tab: a chart of simulated price paths.
+
+        The 1-year implied volatility drives the size of the daily moves.
+        """
+        one_year_iv = self.get_iv_by_timeframes()[3]
         if np.isnan(one_year_iv) or one_year_iv <= 0:
             st.error("Error: 1-year IV is invalid. Cannot run simulation.")
             return
 
-        daily_volatility = one_year_iv / np.sqrt(252)
-        S0 = self.current_price
-        price_paths = np.zeros((num_days, num_simulations))
-        price_paths[0, :] = S0
-        for t in range(1, num_days):
-            random_returns = np.random.normal(loc=0, scale=daily_volatility, size=num_simulations)
-            price_paths[t, :] = price_paths[t - 1, :] * np.exp(random_returns)
+        start_price = self.current_price
+        price_paths = simulate_price_paths(start_price, one_year_iv, num_days, num_simulations)
+
+        # Order the paths from highest to lowest ending price so that
+        # "Path 1" is always the best outcome.
         sorted_indices = np.argsort(price_paths[-1, :])[::-1]
         sorted_paths = price_paths[:, sorted_indices]
-        custom_colors = [
-            "#003366", "#BDD7EE",
-            "#055B49", "#70797D",
-            "#0070C0", "#BFBFBF"
-        ]
+
         today = datetime.today()
         date_range = [today + timedelta(days=i) for i in range(num_days)]
-        formatted_dates = [date.strftime('%b-%y') for date in date_range]
+        month_labels = [day.strftime("%b-%y") for day in date_range]
+
         fig, ax = plt.subplots(figsize=(10, 5))
         for i in range(num_simulations):
-            ax.plot(date_range, sorted_paths[:, i], color=custom_colors[i], linewidth=1.5, label=f"Path {i+1}")
-        ax.axhline(y=S0, color='black', linestyle='--', label="Current Price")
-        num_intervals = 6
-        tick_positions = np.linspace(0, num_days - 1, num_intervals + 1, dtype=int)
+            color = MONTE_CARLO_COLORS[i % len(MONTE_CARLO_COLORS)]
+            ax.plot(date_range, sorted_paths[:, i], color=color, linewidth=1.5, label=f"Path {i+1}")
+        ax.axhline(y=start_price, color="black", linestyle="--", label="Current Price")
+
+        # Seven evenly spaced month labels along the x-axis.
+        tick_positions = np.linspace(0, num_days - 1, 7, dtype=int)
         ax.set_xticks([date_range[i] for i in tick_positions])
-        ax.set_xticklabels([formatted_dates[i] for i in tick_positions], rotation=30)
+        ax.set_xticklabels([month_labels[i] for i in tick_positions], rotation=30)
         ax.set_title(f"Monte Carlo Simulated Stock Price Paths for {self.ticker}", color=PY_PRIMARY_COLOR)
         ax.set_xlabel("Date", color=PY_PRIMARY_COLOR)
         ax.set_ylabel("Stock Price ($)", color=PY_PRIMARY_COLOR)
         ax.legend()
         st.pyplot(fig)
+        plt.close(fig)  # Free the figure's memory; Streamlit keeps its own copy.
+
         st.markdown(f"<h4 style='color: {CSS_PRIMARY_COLOR};'>Simulation Summary</h4>", unsafe_allow_html=True)
-        st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>- <strong>Starting Price</strong>: ${S0:.2f}</p>", unsafe_allow_html=True)
+        st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>- <strong>Starting Price</strong>: ${start_price:.2f}</p>", unsafe_allow_html=True)
         st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>- <strong>Ending Prices (1 Year)</strong>:</p>", unsafe_allow_html=True)
         for i, price in enumerate(sorted_paths[-1, :]):
             st.write(f"- Path {i+1}: ${price:.2f}")
 
 
+# =============================================================================
+# 5. PORTFOLIO ANALYZER
+# =============================================================================
+
+
+def portfolio_volatility(volatilities, weights, corr_matrix):
+    """Volatility of a weighted portfolio.
+
+    variance = sum over i,j of  w_i * w_j * vol_i * vol_j * corr_ij
+
+    The i == j terms are each stock's own variance (correlation with itself
+    is 1). The i != j terms are how much the stocks move together.
+    """
+    if not volatilities or not weights:
+        return np.nan
+    variance = 0.0
+    for i in range(len(volatilities)):
+        for j in range(len(volatilities)):
+            correlation = 1.0 if i == j else corr_matrix[i, j]
+            variance += weights[i] * weights[j] * volatilities[i] * volatilities[j] * correlation
+    return float(np.sqrt(variance))
+
+
 class PortfolioImpliedVolatilityAnalyzer:
-    def __init__(self, tickers, weights, total_portfolio_value, risk_free_rate=0.025):
-        self.ticker_weight_pairs = [(ticker, weight / 100) for ticker, weight in zip(tickers, weights) if ticker and weight > 0]
-        self.tickers = [pair[0] for pair in self.ticker_weight_pairs]
-        self.weights = [pair[1] for pair in self.ticker_weight_pairs]
+    """Combines single-stock IVs into a portfolio-level implied volatility.
+
+    `tickers` and `weights` are parallel lists straight from the form. Weights
+    are in percent. Blank tickers and zero weights are ignored.
+
+    After construction:
+      tickers / weights / analyzers / current_prices - parallel lists, one entry
+          per stock that loaded successfully (weights as decimals)
+      failed_tickers - list of (ticker, reason) for stocks that did not load
+    """
+
+    def __init__(self, tickers, weights, total_portfolio_value, risk_free_rate=None):
         self.total_portfolio_value = total_portfolio_value
         self.risk_free_rate = risk_free_rate
+        self.tickers = []
+        self.weights = []
         self.analyzers = []
         self.current_prices = []
-        for ticker in self.tickers:
+        self.failed_tickers = []
+
+        for ticker, weight in zip(tickers, weights):
+            if not ticker or weight <= 0:
+                continue  # Unused row in the form.
             try:
                 analyzer = ImpliedVolatilityAnalyzer(ticker, risk_free_rate)
-                self.analyzers.append(analyzer)
-                self.current_prices.append(analyzer.current_price)
-            except Exception as e:
-                st.warning(f"Could not load data for {ticker}: {e}")
+            except Exception as error:
+                self.failed_tickers.append((ticker, str(error)))
+                continue
+            # Append to all four lists together so they always stay aligned.
+            # (A stock that fails to load must not leave its weight behind.)
+            self.tickers.append(analyzer.ticker)
+            self.weights.append(weight / 100)
+            self.analyzers.append(analyzer)
+            self.current_prices.append(analyzer.current_price)
 
     def calculate_correlations(self, days=252):
-        if len(self.analyzers) < 2:
-            return None
-        returns_dict = {}
-        for analyzer in self.analyzers:
-            returns = analyzer.get_historical_returns(days=days)
-            returns_dict[analyzer.ticker] = returns
-        returns_df = pd.DataFrame(returns_dict).dropna()
+        """Correlation matrix of daily log returns over the last `days` trading days."""
+        if len(self.analyzers) == 1:
+            return np.array([[1.0]])  # One stock is perfectly correlated with itself.
+
+        returns_by_ticker = {a.ticker: a.get_historical_returns(days=days) for a in self.analyzers}
+        # Line the series up by date and keep only days where every stock traded.
+        returns_df = pd.DataFrame(returns_by_ticker).dropna()
         if returns_df.empty or len(returns_df) < 2:
             st.warning("Not enough overlapping historical data to calculate correlations. Using default correlation of 0.5.")
-            return np.full((len(self.analyzers), len(self.analyzers)), 0.5)
-        corr_matrix = returns_df.corr().to_numpy()
+            corr_matrix = np.full((len(self.analyzers), len(self.analyzers)), 0.5)
+        else:
+            # .copy() because pandas can hand back a read-only array.
+            corr_matrix = returns_df.corr().to_numpy().copy()
         np.fill_diagonal(corr_matrix, 1.0)
         return corr_matrix
 
     def calculate_portfolio_iv(self):
-        if not self.analyzers:
-            return None, None, None, None, None, None, None, None, None
-        corr_matrix = self.calculate_correlations()
-        if corr_matrix is None:
-            return None, None, None, None, None, None, None, None, None
+        """Return a 9-item tuple:
 
-        nearest_ivs, three_month_ivs, six_month_ivs, one_year_ivs = [], [], [], []
-        dates = {"nearest": None, "three_months": None, "six_months": None, "one_year": None}
+            (nearest_iv, three_month_iv, six_month_iv, one_year_iv,
+             nearest_date, three_month_date, six_month_date, one_year_date,
+             corr_matrix)
+
+        Raises ValueError if any stock's IV cannot be computed. The dates are
+        those of the first stock; other stocks use their own closest
+        expirations, which are normally the same standard monthly dates.
+        """
+        if not self.analyzers:
+            raise ValueError("No stocks could be loaded.")
+        corr_matrix = self.calculate_correlations()
+
+        ivs_by_horizon = [[], [], [], []]  # nearest, 3 months, 6 months, 1 year
+        dates = None
         for analyzer in self.analyzers:
             try:
                 metrics = analyzer.get_iv_by_timeframes()
-                (nearest_iv, three_month_iv, six_month_iv, one_year_iv,
-                 nearest_date, three_month_date, six_month_date, one_year_date, *_ ) = metrics
-                nearest_ivs.append(nearest_iv)
-                three_month_ivs.append(three_month_iv)
-                six_month_ivs.append(six_month_iv)
-                one_year_ivs.append(one_year_iv)
-                if dates["nearest"] is None:
-                    dates["nearest"] = nearest_date
-                    dates["three_months"] = three_month_date
-                    dates["six_months"] = six_month_date
-                    dates["one_year"] = one_year_date
-            except Exception as e:
-                st.warning(f"Error calculating IV for {analyzer.ticker}: {e}")
-                return None, None, None, None, None, None, None, None, None
+            except Exception as error:
+                raise ValueError(f"Error calculating IV for {analyzer.ticker}: {error}")
+            for horizon in range(4):
+                ivs_by_horizon[horizon].append(metrics[horizon])
+            if dates is None:
+                dates = metrics[4:8]
 
-        def calculate_portfolio_vol(ivs, weights, corr_matrix):
-            if not ivs or not weights:
-                return np.nan
-            variance = 0
-            for i in range(len(ivs)):
-                variance += (weights[i] * ivs[i])**2
-                for j in range(len(ivs)):
-                    if i != j:
-                        variance += weights[i] * weights[j] * ivs[i] * ivs[j] * corr_matrix[i, j]
-            return np.sqrt(variance)
-
-        portfolio_nearest_iv = calculate_portfolio_vol(nearest_ivs, self.weights, corr_matrix)
-        portfolio_three_month_iv = calculate_portfolio_vol(three_month_ivs, self.weights, corr_matrix)
-        portfolio_six_month_iv = calculate_portfolio_vol(six_month_ivs, self.weights, corr_matrix)
-        portfolio_one_year_iv = calculate_portfolio_vol(one_year_ivs, self.weights, corr_matrix)
-        return (
-            portfolio_nearest_iv, portfolio_three_month_iv, portfolio_six_month_iv, portfolio_one_year_iv,
-            dates["nearest"], dates["three_months"], dates["six_months"], dates["one_year"],
-            corr_matrix
-        )
-
-    def _calculate_time_to_expiry(self, expiration_date):
-        today = date.today()
-        exp_date = datetime.strptime(expiration_date, '%Y-%m-%d').date()
-        days_to_exp = (exp_date - today).days
-        return max(days_to_exp, 5) / 365.0
+        portfolio_ivs = [portfolio_volatility(ivs, self.weights, corr_matrix) for ivs in ivs_by_horizon]
+        return (*portfolio_ivs, *dates, corr_matrix)
 
     def display_portfolio_iv(self):
-        portfolio_metrics = self.calculate_portfolio_iv()
-        if portfolio_metrics[0] is None:
-            st.error("Unable to calculate portfolio implied volatility. Please ensure valid tickers and weights are provided.")
+        """Render the portfolio results, or an error explaining what is wrong."""
+        # A stock that failed to load would silently distort every number
+        # (the remaining weights would no longer add up to 100%), so stop.
+        if self.failed_tickers:
+            for ticker, reason in self.failed_tickers:
+                st.error(f"Could not load data for {ticker}: {reason}")
+            st.error("Fix or remove the tickers above and try again. Nothing was calculated.")
             return
-        (nearest_iv, three_month_iv, six_month_iv, one_year_iv,
-         nearest_date, three_month_date, six_month_date, one_year_date,
-         corr_matrix) = portfolio_metrics
+        if not self.analyzers:
+            st.error("Enter at least one ticker with a weight above zero.")
+            return
+        if len(set(self.tickers)) != len(self.tickers):
+            st.error("Each ticker can only be entered once. Combine duplicate rows into one weight.")
+            return
+
+        try:
+            (nearest_iv, three_month_iv, six_month_iv, one_year_iv,
+             nearest_date, three_month_date, six_month_date, one_year_date,
+             corr_matrix) = self.calculate_portfolio_iv()
+        except Exception as error:
+            st.error(f"Unable to calculate portfolio implied volatility. {error}")
+            return
+
+        # Tell the user if any stock is running on estimated numbers.
+        estimated = [a.ticker for a in self.analyzers if a.data_source == SOURCE_HISTORICAL]
+        if estimated:
+            st.warning(
+                "Live option prices were unavailable for: " + ", ".join(estimated) + ". "
+                "Their figures are historical-volatility estimates, not option-implied."
+            )
 
         st.markdown(f"<h3 style='color: {CSS_PRIMARY_COLOR};'>Portfolio Implied Volatility</h3>", unsafe_allow_html=True)
         st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'><strong>Total Portfolio Value:</strong> ${self.total_portfolio_value:,.2f}</p>", unsafe_allow_html=True)
+
+        # --- What is in the portfolio ---------------------------------------
         st.markdown(f"<h4 style='color: {CSS_PRIMARY_COLOR};'>Portfolio Composition</h4>", unsafe_allow_html=True)
         for ticker, weight, price in zip(self.tickers, self.weights, self.current_prices):
             position_value = self.total_portfolio_value * weight
             st.markdown(
-                f"""
-                <p style='color: {CSS_TEXT_COLOR};'>
-                - {ticker}: {weight*100:.2f}% (${position_value:,.2f}, Current Price: ${price:.2f})
-                </p>
-                """,
-                unsafe_allow_html=True
+                f"<p style='color: {CSS_TEXT_COLOR};'>- {ticker}: {weight*100:.2f}% "
+                f"(${position_value:,.2f}, Current Price: ${price:.2f})</p>",
+                unsafe_allow_html=True,
             )
+
+        # --- How the stocks move together ------------------------------------
         st.markdown(f"<h4 style='color: {CSS_PRIMARY_COLOR};'>Correlation Matrix</h4>", unsafe_allow_html=True)
-        if corr_matrix is not None and len(self.tickers) > 1:
+        if len(self.tickers) > 1:
             corr_df = pd.DataFrame(corr_matrix, index=self.tickers, columns=self.tickers)
             st.dataframe(corr_df.round(2))
         else:
             st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>Correlation matrix not available (less than 2 stocks).</p>", unsafe_allow_html=True)
+
+        # --- Portfolio IV at each horizon ------------------------------------
         st.markdown(f"<h4 style='color: {CSS_PRIMARY_COLOR};'>Implied Volatilities</h4>", unsafe_allow_html=True)
         st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>- <strong>Nearest (Exp: {nearest_date})</strong>: IV: {nearest_iv*100:.2f}%</p>", unsafe_allow_html=True)
         st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>- <strong>~3 Months (Exp: {three_month_date})</strong>: IV: {three_month_iv*100:.2f}%</p>", unsafe_allow_html=True)
         st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>- <strong>~6 Months (Exp: {six_month_date})</strong>: IV: {six_month_iv*100:.2f}%</p>", unsafe_allow_html=True)
         st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>- <strong>~1 Year (Exp: {one_year_date})</strong>: IV: {one_year_iv*100:.2f}%</p>", unsafe_allow_html=True)
+
+        # --- Expected portfolio move: value * IV * sqrt(time) ----------------
         st.markdown(f"<h4 style='color: {CSS_PRIMARY_COLOR};'>Expected Portfolio Movements (IV)</h4>", unsafe_allow_html=True)
         ivs = [nearest_iv, three_month_iv, six_month_iv, one_year_iv]
         dates_list = [nearest_date, three_month_date, six_month_date, one_year_date]
-        for iv, exp_date in zip(ivs, dates_list):
-            if not np.isnan(iv):
-                t = self._calculate_time_to_expiry(exp_date)
-                move_dollars = self.total_portfolio_value * iv * np.sqrt(t)
-                move_percent = iv * np.sqrt(t) * 100
-                st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>- By {exp_date}: ±${move_dollars:,.2f} (±{move_percent:.2f}%)</p>", unsafe_allow_html=True)
-        st.markdown(f"<h2 style='color: {CSS_PRIMARY_COLOR};'>Paste this output into cell F1 in Excel File</h2>", unsafe_allow_html=True)
         iv_chart = "Expiration Date\tImplied Volatility (%)\tExpected Move ($)\tExpected Move (%)\n"
         for iv, exp_date in zip(ivs, dates_list):
             if not np.isnan(iv):
-                t = self._calculate_time_to_expiry(exp_date)
-                move_dollars = self.total_portfolio_value * iv * np.sqrt(t)
-                move_percent = iv * np.sqrt(t) * 100
+                years, _ = time_to_expiry(exp_date)
+                move_dollars = self.total_portfolio_value * iv * np.sqrt(years)
+                move_percent = iv * np.sqrt(years) * 100
+                st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>- By {exp_date}: ±${move_dollars:,.2f} (±{move_percent:.2f}%)</p>", unsafe_allow_html=True)
                 iv_chart += f"{exp_date}\t{iv*100:.2f}\t{move_dollars:,.2f}\t{move_percent:.2f}\n"
+
+        # --- Same numbers as tab-separated text for Excel --------------------
+        st.markdown(f"<h2 style='color: {CSS_PRIMARY_COLOR};'>Paste this output into cell F1 in Excel File</h2>", unsafe_allow_html=True)
         st.code(iv_chart.strip(), language="text")
+
         st.markdown(f"<h4 style='color: {CSS_PRIMARY_COLOR};'>Explanation</h4>", unsafe_allow_html=True)
         st.markdown(
             f"<ul style='color: {CSS_TEXT_COLOR};'>"
@@ -803,173 +1148,311 @@ class PortfolioImpliedVolatilityAnalyzer:
             "<li><strong>Expected Portfolio Movements</strong>: Represents the potential portfolio value fluctuation by expiration in dollars and percentages.</li>"
             "<li><strong>Time Frames</strong>: Same as used in the single stock analysis.</li>"
             "</ul>",
-            unsafe_allow_html=True
+            unsafe_allow_html=True,
         )
 
-# -------------------------
-# NAVIGATION & UI LAYOUT (Sidebar & Tabs)
-# -------------------------
-st.sidebar.markdown(f"<h2 style='color: {CSS_PRIMARY_COLOR};'>Navigation</h2>", unsafe_allow_html=True)
-page = st.sidebar.selectbox("Select a page:", ["Implied Volatility Calculator", "Portfolio Implied Volatility"])
 
-# Page 1: Single Stock Analysis with Tabbed Layout
-if page == "Implied Volatility Calculator":
+# =============================================================================
+# 6. USER INTERFACE
+# =============================================================================
+
+
+def inject_css():
+    """Add the app's custom styling to the page."""
+    logo_uri = load_logo_data_uri()
+    custom_css = f"""
+<style>
+  /* Global styles */
+  body {{
+    background: linear-gradient(135deg, {CSS_BACKGROUND_COLOR}, white);
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    scroll-behavior: smooth;
+  }}
+  /* Banner at the top of the page showing the fund logo */
+  .header-container {{
+    width: 100%;
+    aspect-ratio: 3 / 1;
+    background: url('{logo_uri}') center center no-repeat;
+    background-size: contain;
+    margin: 20px auto;
+  }}
+  /* Dark bar showing the company name and price after an analysis */
+  .top-bar {{
+    background-color: #0D1117;
+    padding: 20px;
+    border-radius: 4px;
+    margin: 10px auto;
+    width: 90%;
+  }}
+  .top-bar-content {{
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }}
+  .ticker-title {{ color: white; font-size: 24px; font-weight: 700; }}
+  .price-value  {{ color: white; font-size: 24px; font-weight: 600; }}
+  /* Copyable data blocks */
+  code, pre {{
+    background-color: #F3F4F6;
+    color: #1F2937;
+    font-size: 14px;
+    border-radius: 6px;
+    padding: 10px;
+    display: block;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }}
+  /* Buttons, with a smooth hover animation */
+  .stButton > button {{
+    background-color: {CSS_ACCENT_COLOR};
+    color: white;
+    border: none;
+    border-radius: 5px;
+    padding: 10px 20px;
+    font-weight: bold;
+    transition: background-color 0.3s, transform 0.3s;
+  }}
+  .stButton > button:hover {{
+    background-color: {CSS_PRIMARY_COLOR};
+    color: white;
+    transform: scale(1.05);
+    cursor: pointer;
+  }}
+  /* Sidebar */
+  [data-testid="stSidebar"] {{
+    background-color: white;
+  }}
+</style>
+"""
+    st.markdown(custom_css, unsafe_allow_html=True)
+
+
+def render_header():
+    """Show the logo banner at the top of every page."""
+    st.markdown('<div class="header-container"></div>', unsafe_allow_html=True)
+
+
+def render_data_source_notice(analyzer):
+    """Tell the user where the numbers came from when it was not Yahoo options.
+
+    Also lists why each earlier source failed, which is the first thing to
+    read when the hosted app misbehaves.
+    """
+    if analyzer.data_source == SOURCE_HISTORICAL:
+        st.warning(
+            "Live option prices could not be loaded, so the values labelled IV below are "
+            "estimates based on the past year's realized volatility. They are not "
+            "option-implied, and the expiration dates are stand-ins."
+        )
+    elif analyzer.data_source == SOURCE_EOD:
+        st.info("Yahoo Finance was unavailable, so option prices come from EOD Historical Data.")
+
+    if analyzer.source_errors:
+        with st.expander("Why? Data source details"):
+            for source_name, reason in analyzer.source_errors:
+                st.write(f"- **{source_name}**: {reason}")
+
+
+def render_top_bar(analyzer):
+    """Show the dark bar with the company name and current price."""
+    st.markdown(
+        f"""
+        <div class="top-bar">
+          <div class="top-bar-content">
+            <span class="ticker-title">{html.escape(analyzer.company_name).upper()} ({analyzer.ticker})</span>
+            <span class="price-value">${analyzer.current_price:,.2f}</span>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_math_breakdown(analyzer):
+    """Render the 'For Nerds' section: the Black-Scholes math, step by step.
+
+    Uses the nearest-horizon option from the metrics that were already
+    computed, so it needs no extra downloads.
+    """
+    metrics = analyzer.get_iv_by_timeframes()
+    sigma = metrics[0]             # Nearest implied volatility
+    expiration_date = metrics[4]   # Its expiration date
+    K = metrics[8]                 # Its strike
+    option_type = metrics[12].lower()
+
+    S = analyzer.current_price
+    T, _ = time_to_expiry(expiration_date)
+    r = analyzer.risk_free_rate
+
+    # Rebuild the option price from the solved volatility.
+    d1 = (np.log(S / K) + (r + 0.5 * sigma**2) * T) / (sigma * np.sqrt(T))
+    d2 = d1 - sigma * np.sqrt(T)
+    price = bs_price(S, K, T, r, sigma, option_type)
+
+    st.markdown(f"<h4 style='color: {CSS_PRIMARY_COLOR};'>Black-Scholes Inputs</h4>", unsafe_allow_html=True)
+    st.code(
+        f"S = Current Stock Price = {S:.2f}\n"
+        f"K = Strike Price = {K:.2f}\n"
+        f"T = Time to Expiry = {T:.4f} years\n"
+        f"r = Risk-Free Rate = {r:.4f}\n"
+        f"σ = Implied Volatility = {sigma:.4f}\n"
+        f"Type = {option_type.upper()}",
+        language="text",
+    )
+
+    st.markdown(f"<h4 style='color: {CSS_PRIMARY_COLOR};'>Black-Scholes Calculation</h4>", unsafe_allow_html=True)
+    st.code(
+        f"d1 = (ln(S / K) + (r + 0.5 * σ²) * T) / (σ * sqrt(T)) = {d1:.4f}\n"
+        f"d2 = d1 - σ * sqrt(T) = {d2:.4f}\n\n"
+        f"Option Price ≈ {price:.4f}",
+        language="text",
+    )
+
+    st.markdown(f"<h4 style='color: {CSS_PRIMARY_COLOR};'>Expected Price Movement (IV)</h4>", unsafe_allow_html=True)
+    expected_move = S * sigma * np.sqrt(T)
+    st.code(
+        f"Expected Move = S * σ * sqrt(T) = {S:.2f} * {sigma:.4f} * sqrt({T:.4f}) = ±${expected_move:.2f}",
+        language="text",
+    )
+
+    st.markdown(f"<h4 style='color: {CSS_PRIMARY_COLOR};'>Solving for σ using Newton-Raphson</h4>", unsafe_allow_html=True)
+    st.markdown(
+        r"""
+To compute the implied volatility σ, we use the Newton-Raphson method:
+
+$$
+σ_{n+1} = σ_n - \frac{f(σ_n)}{f'(σ_n)}
+$$
+
+**At each step**, we:
+1. Compute the Black-Scholes price using the current estimate of σ
+2. Calculate Vega using the derivative of the BS formula
+3. Adjust σ accordingly
+
+**Example First Iteration (Starting with σ = 0.3000):**
+"""
+    )
+
+    # Work through the first Newton step by hand so the user can follow it.
+    sigma_guess = 0.3
+    price_at_guess = bs_price(S, K, T, r, sigma_guess, option_type)
+    vega = bs_vega(S, K, T, r, sigma_guess)
+    sigma_next = sigma_guess - (price_at_guess - price) / max(vega, 1e-8)
+    st.code(
+        f"Start with σ = 0.3000\n\n"
+        f"BS(σ) = {price_at_guess:.4f}\n"
+        f"Vega = {vega:.4f}\n\n"
+        f"σ₁ = σ₀ - (BS(σ₀) - OptionPrice) / Vega\n"
+        f"= 0.3000 - ({price_at_guess:.4f} - {price:.4f}) / {vega:.4f}\n"
+        f"= {sigma_next:.4f}",
+        language="text",
+    )
+    st.markdown(
+        "This process continues iteratively until the price difference is within the "
+        "precision threshold (1e-8). Typically, convergence happens within 5 to 10 iterations."
+    )
+
+
+def render_single_stock_page():
+    """Page 1: analyze one ticker and show the results in three tabs."""
     st.markdown(f"<h1 style='color: {CSS_PRIMARY_COLOR};'>📈 Implied Volatility Calculator</h1>", unsafe_allow_html=True)
     st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>Enter a stock ticker to retrieve its implied volatility metrics, simulation charts and Excel data outputs.</p>", unsafe_allow_html=True)
     ticker_input = st.text_input("Enter a stock ticker:", "AAPL", key="stock_ticker_input")
-    if st.button("Analyze"):
-        try:
+
+    # Everything below only runs when the button is pressed.
+    if not st.button("Analyze"):
+        return
+
+    try:
+        with st.spinner("Loading market data..."):
             analyzer = ImpliedVolatilityAnalyzer(ticker_input)
-            # Optionally, update the top bar with real data:
-            st.markdown(f"""
-            <script>
-                const topBar = window.parent.document.querySelector('.top-bar-content');
-                if (topBar) {{
-                  topBar.children[0].innerText = "{analyzer.stock.info.get('shortName', ticker_input).upper()}";
-                  topBar.children[1].innerText = "${analyzer.current_price:.2f}";
-                }}
-            </script>
-            """, unsafe_allow_html=True)
-            tabs = st.tabs(["Overview", "Monte Carlo", "Excel Data"])
-            with tabs[0]:
-                with st.container():
-                    st.markdown("<div class='card'>", unsafe_allow_html=True)
-                    analyzer.display_iv_metrics()
-                    st.markdown("</div>", unsafe_allow_html=True)
-                # -------------------------
-                # FOR NERDS SECTION (COLLAPSIBLE)
-                # -------------------------
-                # FOR NERDS SECTION (REAL OPTIONS OR FALLBACK)
-                with st.expander("🧠 For Nerds: Show Full Math & Formulas"):
-                    try:
-                        # Determine expiration and pull options data
-                        expiration_date = analyzer.available_expirations[0]
-                        options_df, expiration = analyzer.get_options_data(expiration_date)
-                        iv, strike, flag = analyzer.calculate_iv(options_df, expiration)
+            analyzer.get_iv_by_timeframes()  # Download everything up front.
 
-                        S = analyzer.current_price
-                        K = strike
-                        T, _ = analyzer._calculate_time_to_expiry(expiration_date)
-                        r = analyzer.risk_free_rate
-                        sigma = iv
-                        option_type = flag.lower()
+        render_data_source_notice(analyzer)
+        render_top_bar(analyzer)
 
-                        d1 = (np.log(S / K) + (r + 0.5 * sigma**2) * T) / (sigma * np.sqrt(T))
-                        d2 = d1 - sigma * np.sqrt(T)
-                        if option_type == "call":
-                            price = S * norm.cdf(d1) - K * np.exp(-r * T) * norm.cdf(d2)
-                        else:
-                            price = K * np.exp(-r * T) * norm.cdf(-d2) - S * norm.cdf(-d1)
-
-                        st.markdown(f"<h4 style='color: {CSS_PRIMARY_COLOR};'>Black-Scholes Inputs</h4>", unsafe_allow_html=True)
-                        st.code(f"""
-        S = Current Stock Price = {S:.2f}
-        K = Strike Price = {K}
-        T = Time to Expiry = {T:.4f} years
-        r = Risk-Free Rate = {r:.4f}
-        σ = Implied Volatility = {sigma:.4f}
-        Type = {option_type.upper()}
-                        """, language="text")
-
-                        st.markdown(f"<h4 style='color: {CSS_PRIMARY_COLOR};'>Black-Scholes Calculation</h4>", unsafe_allow_html=True)
-                        st.code(f"""
-        d1 = (ln(S / K) + (r + 0.5 * σ²) * T) / (σ * sqrt(T)) = {d1:.4f}
-        d2 = d1 - σ * sqrt(T) = {d2:.4f}
-
-        Option Price ≈ {price:.4f}
-                        """, language="text")
-
-                        st.markdown(f"<h4 style='color: {CSS_PRIMARY_COLOR};'>Expected Price Movement (IV)</h4>", unsafe_allow_html=True)
-                        expected_move = S * sigma * np.sqrt(T)
-                        st.code(f"""
-        Expected Move = S * σ * sqrt(T) = {S:.2f} * {sigma:.4f} * sqrt({T:.4f}) = ±${expected_move:.2f}
-                        """, language="text")
-                        st.markdown(f"<h4 style='color: {CSS_PRIMARY_COLOR};'>Solving for σ using Newton-Raphson</h4>", unsafe_allow_html=True)
-                        st.markdown(r"""
-        To compute the implied volatility σ, we use the Newton-Raphson method:
-
-        $$
-        σ_{n+1} = σ_n - \frac{f(σ_n)}{f'(σ_n)}
-        $$
-
-        **At each step**, we:
-        1. Compute the Black-Scholes price using the current estimate of σ
-        2. Calculate Vega using the derivative of the BS formula
-        3. Adjust σ accordingly
-
-        **Example First Iteration (Starting with σ = 0.3000):**
-        """, unsafe_allow_html=True)
-
-                        # Manually simulate first iteration to show how it's done
-                        sigma_guess = 0.3
-                        price_bs = analyzer._bs_price(S, K, T, r, sigma_guess, option_type)
-                        vega = S * np.sqrt(T) * norm.pdf((np.log(S / K) + (r + 0.5 * sigma_guess**2) * T) / (sigma_guess * np.sqrt(T)))
-                        sigma_new = sigma_guess - (price_bs - price) / max(vega, 1e-8)
-                        sigma_new = max(0.01, min(sigma_new, 2.0))
-
-                        st.code(f"""
-        Start with σ = 0.3000
-
-        BS(σ) = {price_bs:.4f}
-        Vega = {vega:.4f}
-
-        σ₁ = σ₀ - (BS(σ₀) - OptionPrice) / Vega
-        = 0.3000 - ({price_bs:.4f} - {price:.4f}) / {vega:.4f}
-        = {sigma_new:.4f}
-                        """, language="text")
-
-                        st.markdown(r"""
-        This process continues iteratively until the price difference is within the precision threshold (e.g., \(10^{-8}\)).
-
-        Typically, convergence happens within 5–10 iterations.
-        """, unsafe_allow_html=True)
-                    except Exception as e:
-                        st.warning(f"Could not display full math breakdown: {e}")
-            with tabs[1]:
-                with st.container():
-                    st.markdown("<div class='card'>", unsafe_allow_html=True)
-                    st.markdown(f"<h2 style='color: {CSS_PRIMARY_COLOR};'>Monte Carlo Simulation</h2>", unsafe_allow_html=True)
-                    analyzer.monte_carlo_simulation()
-                    st.markdown("</div>", unsafe_allow_html=True)
-            with tabs[2]:
-                with st.container():
-                    st.markdown("<div class='card'>", unsafe_allow_html=True)
-                    analyzer.display_data_for_excel()
-                    st.markdown("</div>", unsafe_allow_html=True)
-        except Exception as e:
-            st.error(f"Error: {e}")
+        overview_tab, monte_carlo_tab, excel_tab = st.tabs(["Overview", "Monte Carlo", "Excel Data"])
+        with overview_tab:
+            with st.container(border=True):
+                analyzer.display_iv_metrics()
+            with st.expander("🧠 For Nerds: Show Full Math & Formulas"):
+                try:
+                    render_math_breakdown(analyzer)
+                except Exception as error:
+                    st.warning(f"Could not display full math breakdown: {error}")
+        with monte_carlo_tab:
+            with st.container(border=True):
+                st.markdown(f"<h2 style='color: {CSS_PRIMARY_COLOR};'>Monte Carlo Simulation</h2>", unsafe_allow_html=True)
+                analyzer.monte_carlo_simulation()
+        with excel_tab:
+            with st.container(border=True):
+                analyzer.display_data_for_excel()
+    except Exception as error:
+        # Show the real reason. A hidden error is much harder to fix.
+        st.error(f"Error: {error}")
 
 
-# Page 2: Portfolio Analysis
-elif page == "Portfolio Implied Volatility":
+def render_portfolio_page():
+    """Page 2: enter up to 12 tickers and weights, get the portfolio's IV."""
     st.markdown(f"<h1 style='color: {CSS_PRIMARY_COLOR};'>📊 Portfolio Implied Volatility</h1>", unsafe_allow_html=True)
     st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>Enter up to 12 stocks, with their respective weights and total portfolio value to calculate the portfolio’s implied volatility and expected movements.</p>", unsafe_allow_html=True)
     total_portfolio_value = st.number_input("Total Portfolio Value ($):", min_value=0.0, value=1000000.0, step=1000.0, format="%.2f")
-    col1, col2 = st.columns([2, 1])
-    with col1:
+
+    # Two columns: tickers on the left, their weights on the right.
+    ticker_column, weight_column = st.columns([2, 1])
+    with ticker_column:
         st.markdown(f"<h4 style='color: {CSS_PRIMARY_COLOR};'>Stock Tickers</h4>", unsafe_allow_html=True)
         tickers = []
         for i in range(12):
-            val = st.text_input(f"Stock {i+1}:", key=f"ticker_{i}")
-            tickers.append(val.upper() if val else "")
-    with col2:
+            value = st.text_input(f"Stock {i+1}:", key=f"ticker_{i}")
+            tickers.append(value.strip().upper() if value else "")
+    with weight_column:
         st.markdown(f"<h4 style='color: {CSS_PRIMARY_COLOR};'>Weights (%)</h4>", unsafe_allow_html=True)
         weights = []
         for i in range(12):
-            weight = st.number_input(f"Weight {i+1} (%):", min_value=0.0, max_value=100.0, value=0.0, step=0.1, key=f"weight_{i}")
-            weights.append(weight)
-    if st.button("Calculate Portfolio IV"):
-        total_weight = sum(w for w in weights if w is not None)
-        if abs(total_weight - 100.0) > 0.01:
-            st.error(f"Total weight must equal 100%. Current total: {total_weight:.2f}%")
-        elif total_portfolio_value <= 0:
-            st.error("Total portfolio value must be greater than zero.")
-        else:
-            try:
-                port_analyzer = PortfolioImpliedVolatilityAnalyzer(tickers, weights, total_portfolio_value)
-                with st.container():
-                    st.markdown("<div class='card'>", unsafe_allow_html=True)
-                    port_analyzer.display_portfolio_iv()
-                    st.markdown("</div>", unsafe_allow_html=True)
-            except Exception as e:
-                st.error(f"Error: {e}")
+            weights.append(st.number_input(f"Weight {i+1} (%):", min_value=0.0, max_value=100.0, value=0.0, step=0.1, key=f"weight_{i}"))
+
+    if not st.button("Calculate Portfolio IV"):
+        return
+
+    # Only rows that have a ticker count toward the 100% total.
+    total_weight = sum(weight for ticker, weight in zip(tickers, weights) if ticker)
+    if abs(total_weight - 100.0) > 0.01:
+        st.error(f"Total weight must equal 100%. Current total: {total_weight:.2f}%")
+    elif total_portfolio_value <= 0:
+        st.error("Total portfolio value must be greater than zero.")
+    else:
+        try:
+            with st.spinner("Loading market data..."):
+                portfolio = PortfolioImpliedVolatilityAnalyzer(tickers, weights, total_portfolio_value)
+            with st.container(border=True):
+                portfolio.display_portfolio_iv()
+        except Exception as error:
+            st.error(f"Error: {error}")
+
+
+def main():
+    """Entry point: page setup, styling, then whichever page is selected."""
+    # set_page_config must be the first Streamlit call on the page.
+    st.set_page_config(
+        page_title="Implied Volatility & Portfolio Analysis",
+        page_icon=str(LOGO_PATH) if LOGO_PATH.exists() else "📈",
+        layout="wide",
+        initial_sidebar_state="expanded",
+    )
+    inject_css()
+    render_header()
+
+    st.sidebar.markdown(f"<h2 style='color: {CSS_PRIMARY_COLOR};'>Navigation</h2>", unsafe_allow_html=True)
+    page = st.sidebar.selectbox("Select a page:", ["Implied Volatility Calculator", "Portfolio Implied Volatility"])
+
+    if page == "Implied Volatility Calculator":
+        render_single_stock_page()
+    else:
+        render_portfolio_page()
+
+
+# Streamlit runs this file as a script, so __name__ is "__main__" there.
+# Importing the file (as the tests do) defines everything without drawing a page.
+if __name__ == "__main__":
+    main()

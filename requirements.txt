@@ -1,8 +1,12 @@
-streamlit
-yfinance
-pandas
-numpy
-scipy
-matplotlib
-datetime
-python-dateutil
+# Versions the app was last tested with. Pinned so a new release of a library
+# cannot break the hosted app without anyone touching the code.
+streamlit==1.68.0
+pandas==3.1.2
+numpy==2.5.5
+scipy==1.18.1
+matplotlib==3.11.2
+requests==2.34.2
+
+# yfinance is deliberately allowed to move forward. Yahoo changes its site
+# often and each change is fixed in a new yfinance release.
+yfinance>=1.8.0

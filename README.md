@@ -1,7 +1,62 @@
-The Nittany Lion Fund Implied Volatility Tool is designed to make sophisticated options analysis accessible to analysts, students, and investors through an intuitive, browser-based interface. At its core, the tool uses real-time data from Yahoo Finance via the yfinance library to fetch both options chains and historical stock prices. This enables users to analyze the implied volatility (IV) of a stock across multiple expiration dates and strike prices using the Black-Scholes pricing model. Once a user inputs a valid stock ticker, the app automatically identifies the closest-to-the-money options and computes IV using a Newton-Raphson iterative solver, ensuring high precision in its estimates.
+# Nittany Lion Fund Implied Volatility Tool
 
-Implied volatility is calculated for four key timeframes: the nearest expiration, approximately three months, six months, and one year out. These durations are chosen to give a holistic view of the market's expectations for future price fluctuations. For each selected expiration, the app calculates the expected price movement using the Black-Scholes model's volatility input, which is then multiplied by the square root of time to generate a realistic forecast range. These expected moves are presented alongside historical volatility calculations derived from log returns of closing prices over 30-day and 1-year windows, allowing for direct comparison between how the market has behaved versus how it is currently being priced.
+A Streamlit app that turns live option prices into implied volatility (IV) figures the fund can paste into its Excel models.
 
-The backend is object-oriented and modular, with a dedicated ImpliedVolatilityAnalyzer class that encapsulates all data fetching, calculation, and formatting logic. This separation of concerns allows for clean integration with the frontend, which is built using Streamlit. On the frontend, the tool includes custom CSS and branding elements to align with the identity of the Nittany Lion Fund, and organizes all outputs into readable sections. In addition to on-screen visualizations, the tool generates exportable blocks of tab-separated data, formatted specifically for pasting into the Nittany Lion Fund's internal Excel templates. This feature bridges the gap between automated analytics and hands-on portfolio modeling, making it an efficient workflow enhancer for professional and academic investment research.
+It has two pages:
 
-Overall, the app delivers fast, precise, and clear analytics that help investors understand the implied risk and volatility structure of individual securities. Whether used as a stand-alone tool or as part of a larger research pipeline, it empowers users to better assess option pricing, manage risk, and anticipate movement scenarios in a way that aligns with industry practices.
+- **Implied Volatility Calculator**: enter one ticker and get its at-the-money IV at four horizons (nearest, ~3 months, ~6 months, ~1 year), the expected price move for each, historical volatility for comparison, a Monte Carlo chart, and copy-ready blocks for Excel.
+- **Portfolio Implied Volatility**: enter up to 12 tickers and weights and get the portfolio's IV and expected dollar move, using the historical correlation between the holdings.
+
+## Run it on your own machine
+
+```
+pip install -r requirements.txt
+streamlit run streamlit_app.py
+```
+
+## Where the data comes from
+
+The app tries three sources in order and tells you on screen whenever it is not using the first one:
+
+1. **Yahoo Finance** (through `yfinance`). Free, no key needed.
+2. **EOD Historical Data** options. Only used if you supply a token (see below). The options endpoint needs a paid EOD plan.
+3. **Historical-volatility estimate**. If no option prices are available at all, the app shows the past year's realized volatility instead of IV and labels it clearly as an estimate.
+
+If a source fails, open "Why? Data source details" under the warning to see the exact reason.
+
+## Optional: EOD Historical Data token
+
+Never put the token in the code. Supply it as a secret named `EOD_API_TOKEN`:
+
+- **Streamlit Community Cloud**: open the app's Settings, then Secrets, and add
+  ```
+  EOD_API_TOKEN = "your-token-here"
+  ```
+- **Locally**: put the same line in `.streamlit/secrets.toml` (already git-ignored), or set an `EOD_API_TOKEN` environment variable.
+
+## Deploy on Streamlit Community Cloud
+
+1. Sign in at https://share.streamlit.io with the GitHub account that owns this repo.
+2. Choose "Create app", then "Deploy a public app from GitHub".
+3. Pick this repository, branch `main`, main file `streamlit_app.py`.
+4. Under Advanced settings choose Python 3.12, and add the `EOD_API_TOKEN` secret if you have one.
+5. Deploy. Every push to `main` redeploys automatically.
+
+## Tests
+
+The tests use a fake Yahoo Finance, so they need no network connection.
+
+```
+pip install pytest
+python -m pytest tests
+```
+
+## How the numbers are calculated
+
+- **Implied volatility**: for each horizon the app takes the option whose strike is closest to the current stock price, uses the midpoint of its bid and ask (or the last trade if there is no quote), and solves the Black-Scholes formula for the volatility that produces that price.
+- **Expected move**: `price x IV x sqrt(years to expiration)`.
+- **Historical volatility**: standard deviation of daily log returns, annualized with 252 trading days.
+- **Portfolio IV**: `sqrt(sum of w_i x w_j x IV_i x IV_j x correlation_ij)`, with correlations taken from the last 252 trading days of returns.
+- **Monte Carlo**: daily log returns drawn from a zero-mean normal distribution, scaled from the 1-year IV, over 365 calendar days.
+
+The code in `streamlit_app.py` is commented section by section if you want the details.
