@@ -37,6 +37,50 @@ Where the data comes from (tried in this order):
 Whenever a source fails, the reason is recorded and shown to the user. Nothing
 is silently swallowed, so a broken data source is easy to diagnose.
 
+The finance in one page (for readers who know markets better than Python):
+
+    Volatility         How much a stock's return varies, quoted as an annualized
+                       standard deviation. 0.25 means 25% a year.
+
+    Historical (HV)    Volatility measured from past prices. It is a fact about
+                       what already happened.
+
+    Implied (IV)       Volatility backed out of today's option prices. An option
+                       is worth more when the market expects bigger moves, so
+                       its price reveals the volatility traders are pricing in.
+                       It is a forecast, and it includes a risk premium.
+
+    Why solve for it   Black-Scholes takes five inputs (stock price, strike,
+                       time, interest rate, volatility) and gives a price. Four
+                       inputs and the price are observable. Volatility is the
+                       only unknown, so we search for the value that makes the
+                       formula's price equal the market's price. It is the same
+                       idea as solving for a bond's yield from its price.
+
+    At the money       The option whose strike is closest to the stock price.
+                       It is the most actively traded and the most sensitive to
+                       volatility, so it gives the cleanest reading.
+
+    Term structure     IV differs by expiration. Reading it at ~1 week, 3, 6 and
+                       12 months shows whether the market expects near-term
+                       turbulence (short IV above long IV) or calm.
+
+    Expected move      price x IV x sqrt(years). A one-standard-deviation range:
+                       under the model, the stock ends inside it about 68% of
+                       the time. It says nothing about direction.
+
+    IV versus HV       IV well above HV means options are expensive relative to
+                       how the stock has actually moved. IV below HV means they
+                       are cheap. IV usually sits a little above HV.
+
+    Portfolio vol      Not the weighted average of the stocks' volatilities,
+                       because stocks do not move in lockstep. Correlations
+                       below 1 make the portfolio less volatile than its parts.
+                       That reduction is diversification.
+
+A note on reading Python: lines starting with # and text inside triple quotes
+are explanations for humans. Python ignores them.
+
 Run locally with:  streamlit run streamlit_app.py
 """
 
@@ -141,6 +185,20 @@ TICKER_PATTERN = re.compile(r"^[A-Z0-9.\-^=]{1,12}$")
 # data or raises an exception with a readable message. They never return an
 # empty result, because Streamlit only caches successful return values: raising
 # on "no data" means a temporary failure is retried instead of remembered.
+#
+# What "cached" means: the line `@st.cache_data(ttl=...)` above a function tells
+# Streamlit to remember the function's answer. If two people analyze AAPL within
+# ten minutes, Yahoo is only asked once and the second person gets the saved
+# copy. Think of it as keeping yesterday's Bloomberg pull open instead of
+# re-running it. It makes the app faster and keeps Yahoo from blocking us for
+# asking too often.
+#
+# The three market inputs fetched here map directly onto Black-Scholes:
+#   fetch_quote ............ S, the current stock price
+#   fetch_option_chain ..... K (strikes) and the option prices to match
+#   fetch_risk_free_rate ... r, the risk-free interest rate
+# Time to expiry comes from the expiration dates, and volatility is what we
+# solve for.
 
 
 def get_secret(name):
@@ -248,6 +306,12 @@ def _fetch_treasury_yield():
 
     ^IRX is quoted in percent, so it is divided by 100. Raises on failure so
     that a failed lookup is not cached.
+
+    Why T-bills: Black-Scholes needs the return on a riskless investment over
+    the option's life. Short-dated US Treasury bills are the standard proxy
+    because they have essentially no default risk. The 13-week bill is used
+    for every horizon here, which is a simplification: a 1-year option would
+    strictly call for the 1-year rate. The effect on IV is small.
     """
     closes = fetch_close_history("^IRX", 5)
     rate = float(closes.iloc[-1]) / 100.0
@@ -387,11 +451,37 @@ def bs_price(S, K, t, r, sigma, option_type="call"):
     t     - time to expiry, in years
     r     - risk-free rate, as a decimal
     sigma - annualized volatility, as a decimal
+
+    The formula for a call is:   C = S * N(d1) - K * e^(-r*t) * N(d2)
+
+    Reading it term by term:
+      N(x)             The standard normal cumulative probability, the same as
+                       Excel's NORM.S.DIST(x, TRUE).
+      K * e^(-r*t)     The strike discounted to today: the present value of
+                       what you would pay at expiry.
+      N(d2)            The risk-neutral probability the option finishes in the
+                       money, so K * e^(-r*t) * N(d2) is the expected cost of
+                       exercising.
+      S * N(d1)        The present value of the stock you expect to receive.
+                       N(d1) is also the option's delta.
+      sigma * sqrt(t)  Volatility over the option's life. Volatility grows
+                       with the square root of time, not with time itself.
+
+    A put is the mirror image: the right to sell instead of buy.
+
+    Assumptions worth remembering: European exercise (only at expiry), no
+    dividends, constant volatility and interest rate. Listed US stock options
+    are American and many stocks pay dividends, so the result is a close
+    approximation, which is the market convention for quoting IV.
     """
+    # d1 and d2 measure how far the stock is from the strike, in units of
+    # standard deviations over the option's life.
     d1 = (np.log(S / K) + (r + 0.5 * sigma**2) * t) / (sigma * np.sqrt(t))
     d2 = d1 - sigma * np.sqrt(t)
     if option_type.lower() == "call":
+        # Call: value of the stock received minus present value of the strike paid.
         return S * norm.cdf(d1) - K * np.exp(-r * t) * norm.cdf(d2)
+    # Put: present value of the strike received minus value of the stock given up.
     return K * np.exp(-r * t) * norm.cdf(-d2) - S * norm.cdf(-d1)
 
 
@@ -400,6 +490,12 @@ def bs_vega(S, K, t, r, sigma):
 
     It is the same for calls and puts, and it is the derivative Newton's
     method needs when solving for implied volatility.
+
+    Vega is one of the "Greeks". A vega of 40 means that if volatility rises
+    by one full point (from 0.25 to 1.25) the option gains about $40, or about
+    $0.40 for a rise of one percentage point. Vega is largest at the money,
+    which is why at-the-money options give the most reliable IV: a small
+    pricing error barely moves the answer.
     """
     d1 = (np.log(S / K) + (r + 0.5 * sigma**2) * t) / (sigma * np.sqrt(t))
     return S * np.sqrt(t) * norm.pdf(d1)
@@ -417,12 +513,29 @@ def implied_volatility(option_price, S, K, t, r, option_type="call",
     for normal quotes. If it wanders out of bounds or stalls (vega is tiny for
     deep in/out-of-the-money options), fall back to bisection, which is slower
     but cannot fail because the price always rises with volatility.
+
+    Why a search is needed: Black-Scholes cannot be rearranged to give
+    volatility on its own side of the equals sign, so we guess, check the
+    price, and improve the guess. This is what Excel's Goal Seek does.
+
+    Newton-Raphson in plain terms: if the model price at our guess is $0.50
+    too high and vega says the price rises $40 per unit of volatility, then
+    lower the guess by 0.50 / 40 = 0.0125 and try again. Each round roughly
+    doubles the number of correct digits.
+
+    Bisection in plain terms: the answer is somewhere between 0.01% and 500%.
+    Try the midpoint. If the model price is too high the answer is in the
+    lower half, otherwise the upper half. Halve the range and repeat.
     """
     values = (option_price, S, K, t, r)
     if any(v is None or not np.isfinite(v) for v in values) or min(option_price, S, K, t) <= 0:
         return np.nan
 
     # No-arbitrage bounds. A price outside them has no implied volatility.
+    # A call can never be worth less than what you would make exercising it
+    # (stock price minus the discounted strike), nor more than the stock
+    # itself. If a quote breaks those limits it is stale or mistyped, and
+    # there is no volatility that explains it, so we report "no answer".
     discounted_strike = K * np.exp(-r * t)
     if option_type.lower() == "call":
         lower_bound = max(S - discounted_strike, 0.0)
@@ -467,6 +580,10 @@ def time_to_expiry(expiration_date):
 
     At least one day is always assumed so that an option expiring today does
     not cause a division by zero in Black-Scholes.
+
+    Calendar days divided by 365 are used because interest accrues every day,
+    weekends included. (Historical volatility below uses 252 trading days
+    instead, because prices only move on days the market is open.)
     """
     expiry = datetime.strptime(expiration_date, "%Y-%m-%d").date()
     days_to_expiry = (expiry - date.today()).days
@@ -475,10 +592,24 @@ def time_to_expiry(expiration_date):
 
 
 def annualized_volatility(closes):
-    """Annualized volatility (decimal) of a Series of daily closing prices."""
+    """Annualized volatility (decimal) of a Series of daily closing prices.
+
+    Three steps:
+      1. Daily log return = ln(today's close / yesterday's close). Log returns
+         are used because they add up over time and match the lognormal price
+         assumption behind Black-Scholes. For small moves they are almost
+         identical to ordinary percentage returns.
+      2. Take the standard deviation of those daily returns.
+      3. Multiply by sqrt(252) to annualize. This is the square-root-of-time
+         rule: if daily returns are independent, variance adds up day by day,
+         so standard deviation grows with the square root of the number of
+         days. A 1.5% daily standard deviation is about 24% a year.
+    """
+    # closes.shift(1) is the same column moved down one row, i.e. yesterday's
+    # close lined up next to today's.
     log_returns = np.log(closes / closes.shift(1)).dropna()
     if len(log_returns) < 2:
-        return np.nan
+        return np.nan  # A standard deviation needs at least two returns.
     return float(log_returns.std() * np.sqrt(TRADING_DAYS_PER_YEAR))
 
 
@@ -491,7 +622,24 @@ def simulate_price_paths(start_price, annual_volatility, num_days, num_paths):
     sqrt(1/365). The model has no drift term: each day's log return is drawn
     from a normal distribution centered on zero, as in the fund's original
     spreadsheet model.
+
+    What a Monte Carlo simulation is: instead of one forecast, generate many
+    possible futures by rolling the dice every day, then look at the spread
+    of outcomes. Each path here is one possible year for the stock.
+
+    How one day is simulated:
+        tomorrow's price = today's price * e^(random daily return)
+    where the random return is drawn from a bell curve whose width is the
+    daily volatility. Multiplying by e^(return) rather than adding keeps the
+    price positive and makes returns compound, which is the geometric
+    Brownian motion model that Black-Scholes itself assumes.
+
+    How to read the result: the paths show the range of outcomes the option
+    market is pricing in, not a prediction. With no drift the paths are not
+    tilted up or down, so they say nothing about expected return.
     """
+    # Scale annual volatility down to one day using the square-root-of-time
+    # rule: a 30% annual volatility is about 30% / sqrt(365) = 1.57% a day.
     daily_volatility = annual_volatility / np.sqrt(CALENDAR_DAYS_PER_YEAR)
     paths = np.zeros((num_days, num_paths))
     paths[0, :] = start_price
@@ -592,6 +740,13 @@ class ImpliedVolatilityAnalyzer:
         Realized volatility over the past year stands in for implied
         volatility. Price history comes from Yahoo if possible, otherwise from
         EOD when a token is configured.
+
+        Treat these numbers with care. Historical volatility looks backward
+        and implied volatility looks forward, so the estimate will miss
+        anything the market is anticipating (earnings, a merger vote, a rate
+        decision). It also shows the same value at every horizon, so there is
+        no term structure. The app displays a warning whenever this mode is
+        in use.
         """
         closes = None
         try:
@@ -647,6 +802,11 @@ class ImpliedVolatilityAnalyzer:
         Prefers the midpoint of bid and ask, because it reflects the market
         right now. Falls back to the last traded price, which can be hours or
         days stale for thinly traded contracts.
+
+        The bid is the highest price a buyer is offering and the ask is the
+        lowest price a seller will accept. Fair value is taken to be halfway
+        between. A last trade from this morning may have happened when the
+        stock was at a different price, which would distort the IV.
         """
         bid = option_row.get("bid", np.nan)
         ask = option_row.get("ask", np.nan)
@@ -659,6 +819,14 @@ class ImpliedVolatilityAnalyzer:
 
         Walks outward from the strike closest to the current price and uses
         the first contract whose price yields a valid implied volatility.
+
+        Why at the money: every strike has its own IV (the "volatility smile"
+        or "skew"), with far out-of-the-money puts usually the highest. The
+        at-the-money IV is the standard single number quoted for a stock. Its
+        options trade the most, so their prices are the most trustworthy.
+
+        Calls and puts at the same strike should give nearly the same IV
+        (put-call parity), so it does not matter much which one is used.
         """
         options = options_chain.reset_index(drop=True).copy()
         options["strike_diff"] = (options["strike"] - self.current_price).abs()
@@ -686,6 +854,12 @@ class ImpliedVolatilityAnalyzer:
         """Pick the available expiration closest to each target horizon.
 
         Returns {"nearest": 'YYYY-MM-DD', "three_months": ..., ...}.
+
+        Options only expire on set dates (weekly Fridays, the third Friday of
+        each month, and a few long-dated ones), so there is rarely an option
+        expiring exactly 90 days out. We take whichever listed date is
+        closest. For a stock with few listed expirations, two horizons can
+        land on the same date.
         """
         today = date.today()
         expirations = [datetime.strptime(exp, "%Y-%m-%d").date() for exp in self.available_expirations]
@@ -801,6 +975,10 @@ class ImpliedVolatilityAnalyzer:
         st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>- <strong>~1 Year (Exp: {one_year_date})</strong>: Strike: ${one_year_strike:.2f} ({one_year_type.upper()}), IV: {one_year_iv*100:.2f}%</p>", unsafe_allow_html=True)
 
         # --- Expected move by each expiration: price * IV * sqrt(time) ----
+        # IV is an annual figure, so sqrt(years) scales it to the horizon.
+        # Example: a $100 stock with 30% IV and three months to go has an
+        # expected move of 100 * 0.30 * sqrt(0.25) = $15. That is one standard
+        # deviation: roughly a 68% chance of finishing between $85 and $115.
         st.markdown(f"<h4 style='color: {CSS_PRIMARY_COLOR};'>Expected Price Movements (IV)</h4>", unsafe_allow_html=True)
         for iv, exp_date in zip([nearest_iv, three_month_iv, six_month_iv, one_year_iv],
                                 [nearest_date, three_month_date, six_month_date, one_year_date]):
@@ -810,6 +988,9 @@ class ImpliedVolatilityAnalyzer:
                 st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>- By {exp_date}: ±${expected_move:.2f}</p>", unsafe_allow_html=True)
 
         # --- Historical (realized) volatility ------------------------------
+        # Shown next to IV so the two can be compared. The 30-day figure
+        # reacts quickly to recent news; the 1-year figure is the steadier
+        # long-run level.
         st.markdown(f"<h4 style='color: {CSS_PRIMARY_COLOR};'>Historical Volatility</h4>", unsafe_allow_html=True)
         st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>- <strong>30-Day:</strong> {hist_vol_30d:.2f}%</p>", unsafe_allow_html=True)
         st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>- <strong>1-Year:</strong> {hist_vol_1y:.2f}%</p>", unsafe_allow_html=True)
@@ -895,6 +1076,11 @@ class ImpliedVolatilityAnalyzer:
             return
 
         # Each Excel column is the day-by-day average of `sims_per_path` runs.
+        # Averaging makes the lines smoother for charting, but it also pulls
+        # them toward the starting price: an average of five paths swings
+        # less than half as much as a single path. Use these columns for
+        # illustration, not to measure the range of outcomes. The expected
+        # move figures above are the right numbers for that.
         averaged_price_paths = np.zeros((num_days, num_paths))
         for path in range(num_paths):
             simulations = simulate_price_paths(self.current_price, one_year_iv, num_days, sims_per_path)
@@ -970,6 +1156,22 @@ def portfolio_volatility(volatilities, weights, corr_matrix):
 
     The i == j terms are each stock's own variance (correlation with itself
     is 1). The i != j terms are how much the stocks move together.
+
+    This is the standard Markowitz portfolio variance formula. For two stocks
+    it reduces to the version in every textbook:
+
+        variance = wA^2 * volA^2 + wB^2 * volB^2 + 2 * wA * wB * volA * volB * corr
+
+    Worked example: 60% in a stock with 20% volatility and 40% in one with
+    50% volatility, correlation 0.3.
+        Weighted average of the two volatilities:  0.6*20% + 0.4*50% = 32.0%
+        Actual portfolio volatility from the formula:               = 26.2%
+    The 5.8 point gap is the benefit of diversification. It disappears only
+    when the correlation is exactly 1.
+
+    Here the individual volatilities are implied (forward-looking) while the
+    correlations are historical, because single-stock options do not reveal
+    correlations. That mix is a common practical shortcut.
     """
     if not volatilities or not weights:
         return np.nan
@@ -1018,7 +1220,19 @@ class PortfolioImpliedVolatilityAnalyzer:
             self.current_prices.append(analyzer.current_price)
 
     def calculate_correlations(self, days=252):
-        """Correlation matrix of daily log returns over the last `days` trading days."""
+        """Correlation matrix of daily log returns over the last `days` trading days.
+
+        Correlation runs from -1 to +1. At +1 two stocks always move together,
+        at 0 they are unrelated, at -1 they move opposite. The matrix is a
+        grid with one row and one column per stock; the cell where AAPL's row
+        meets MSFT's column is their correlation. The diagonal is all 1s
+        because every stock is perfectly correlated with itself.
+
+        One year of daily returns (252 trading days) is used. Correlations
+        tend to rise toward 1 in a market sell-off, so the diversification
+        benefit measured in calm periods can overstate the protection you get
+        in a crisis.
+        """
         if len(self.analyzers) == 1:
             return np.array([[1.0]])  # One stock is perfectly correlated with itself.
 
@@ -1125,6 +1339,9 @@ class PortfolioImpliedVolatilityAnalyzer:
         st.markdown(f"<p style='color: {CSS_TEXT_COLOR};'>- <strong>~1 Year (Exp: {one_year_date})</strong>: IV: {one_year_iv*100:.2f}%</p>", unsafe_allow_html=True)
 
         # --- Expected portfolio move: value * IV * sqrt(time) ----------------
+        # Same one-standard-deviation idea as for a single stock, applied to
+        # the whole portfolio's dollar value. A $1,000,000 portfolio with 24%
+        # IV has an expected one-year move of about $240,000 either way.
         st.markdown(f"<h4 style='color: {CSS_PRIMARY_COLOR};'>Expected Portfolio Movements (IV)</h4>", unsafe_allow_html=True)
         ivs = [nearest_iv, three_month_iv, six_month_iv, one_year_iv]
         dates_list = [nearest_date, three_month_date, six_month_date, one_year_date]
